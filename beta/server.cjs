@@ -4,7 +4,10 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { isUuid, readAllowlist } = require('./access.cjs');
+const { resolveRuntime } = require('./cloud-config.cjs');
 
 const DEFAULT_PORT = 8683;
 const SESSION_COOKIE = 'origami_beta_session';
@@ -90,17 +93,19 @@ function realVerifier(config) {
   return (token) => client.auth.getUser(token);
 }
 
-function securityHeaders(res) {
+function securityHeaders(res, secure = false) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
+  if (secure) res.setHeader('Strict-Transport-Security', 'max-age=3600');
   // No CSP is advertised: the original LESS 2.5.1 runtime needs eval/inline
   // styles. A restrictive but incompatible policy would break the beta UI.
 }
 
 function json(res, status, value) {
   if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) { res.destroy(); return; }
   const body = JSON.stringify(value);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
   res.end(body);
@@ -186,8 +191,8 @@ function cookieId(req, name = SESSION_COOKIE) {
   return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
 }
 
-function clearCookie(res) {
-  res.setHeader('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+function clearCookie(res, secure = false) {
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (secure ? '; Secure' : ''));
 }
 
 function publicUser(user) {
@@ -231,23 +236,54 @@ function contentType(relative) {
  * No token, cache, or HTTP administration API is exported.
  */
 function createServer(options = {}) {
+  const runtime = options.runtime || resolveRuntime();
+  const cloud = runtime.mode === 'app-service';
   const rootDir = path.resolve(options.rootDir || path.join(__dirname, '..'));
   const betaDir = path.resolve(options.betaDir || path.join(rootDir, 'beta'));
   const allowlistPath = options.allowlistPath || path.join(betaDir, 'authorized-users.local.json');
-  const port = options.port === undefined ? DEFAULT_PORT : options.port;
+  const port = options.port === undefined ? runtime.port : options.port;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   if (options.origin !== undefined) {
+    if (cloud) throw new Error('Cloud origin must come from validated configuration');
     const url = new URL(options.origin);
     if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.origin !== options.origin ||
         (port !== 0 && Number(url.port) !== port)) throw new Error('Invalid local origin');
   }
-  let config = Object.prototype.hasOwnProperty.call(options, 'config') ? validConfig(options.config) : loadConfig(betaDir);
+  let config = Object.prototype.hasOwnProperty.call(options, 'config') ? validConfig(options.config) :
+    cloud ? validConfig(runtime.config) : loadConfig(betaDir);
   let verifier = null;
   if (config) {
     try { verifier = options.verifyToken === undefined ? realVerifier(config) : options.verifyToken; }
     catch (_) { config = null; }
     if (typeof verifier !== 'function') config = null;
   }
+  if (cloud && !config) throw new Error('Cloud auth configuration is invalid');
+  let libraryIndexSource = options.libraryIndexSource;
+  const photoSources = new Map();
+  if (cloud && options.photoSource) photoSources.set('spotify', options.photoSource);
+  if (cloud && options.photoSources) {
+    for (const [libraryId, source] of Object.entries(options.photoSources)) photoSources.set(libraryId, source);
+  }
+  async function librarySelection(signal) {
+    if (!cloud) return { library: 'spotify', libraries: ['spotify'] };
+    const { createLibraryIndexSource, validatedLibraryIndex } = require('./blob-source.cjs');
+    try {
+      if (!libraryIndexSource) libraryIndexSource = createLibraryIndexSource({ accountName: runtime.accountName });
+      const ids = validatedLibraryIndex(await libraryIndexSource.index(signal)).libraries;
+      // Removed libraries cannot accumulate old caches as configuration evolves.
+      for (const id of photoSources.keys()) if (!ids.includes(id)) photoSources.delete(id);
+      return { library: ids.includes('spotify') ? 'spotify' : ids[0] || null, libraries: [...ids] };
+    } catch (_) { throw new RequestError(503, 'libraries_unavailable'); }
+  }
+  function sourceFor(libraryId) {
+    if (!photoSources.has(libraryId)) {
+      const injected = options.photoSources && Object.prototype.hasOwnProperty.call(options.photoSources, libraryId) ? options.photoSources[libraryId] :
+        libraryId === 'spotify' ? options.photoSource : undefined;
+      photoSources.set(libraryId, injected || require('./blob-source.cjs').createBlobSource({ accountName: runtime.accountName, libraryId }));
+    }
+    return photoSources.get(libraryId);
+  }
+  let activePhotoRequests = 0;
   const sessions = new Map();
   const browsers = new Map();
   function initializeBrowser(req, res) {
@@ -257,13 +293,14 @@ function createServer(options = {}) {
       id = crypto.randomBytes(32).toString('base64url');
       browsers.set(id, { epoch: 0 });
     }
-    res.setHeader('Set-Cookie', BROWSER_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600');
+    res.setHeader('Set-Cookie', BROWSER_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600' + (cloud ? '; Secure' : ''));
   }
   let server;
   function currentPort() { return port || server.address()?.port; }
-  function currentOrigin() { return options.origin || 'http://localhost:' + currentPort(); }
+  function currentOrigin() { return cloud ? runtime.origin : options.origin || 'http://localhost:' + currentPort(); }
+  function clearSessionCookie(res) { clearCookie(res, cloud); }
   function authorized(userId) {
-    try { return readAllowlist(allowlistPath).userIds.includes(userId); }
+    try { return (cloud ? runtime.authorizedIds() : readAllowlist(allowlistPath).userIds).includes(userId); }
     catch (_) { return false; }
   }
   function purgeExpired() {
@@ -309,17 +346,19 @@ function createServer(options = {}) {
     if (session.expiresAt <= Date.now() || !sessions.has(id)) { sessions.delete(id); return null; }
     return session;
   }
-  function sessionJson(session) {
-    return { authenticated: true, authorized: authorized(session.user.id), user: session.user, library: 'spotify' };
+  async function sessionJson(session) {
+    const selection = await librarySelection();
+    return { authenticated: true, authorized: authorized(session.user.id), user: session.user, library: selection.library,
+      ...(cloud ? { libraries: selection.libraries } : {}) };
   }
 
   server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (req, res) => {
-    securityHeaders(res);
+    securityHeaders(res, cloud);
     // IncomingMessage may emit error after aborted; a disconnected client must
     // never crash the process after the body reader has cleaned its listeners.
     req.on('error', () => {});
     try {
-      const expectedHosts = ['localhost:' + currentPort(), '127.0.0.1:' + currentPort()];
+      const expectedHosts = cloud ? [runtime.hostname] : ['localhost:' + currentPort(), '127.0.0.1:' + currentPort()];
       if (headerCount(req, 'host') !== 1 || !expectedHosts.includes(req.headers.host)) throw new RequestError(403, 'host_denied');
       const pathname = requestPath(req.url);
       const mutation = req.method === 'POST' && (pathname === '/api/session' || pathname === '/api/logout');
@@ -340,10 +379,12 @@ function createServer(options = {}) {
         if (!mutation || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) throw new RequestError(415, 'json_body_required');
         try { JSON.parse(body); } catch (_) { throw new RequestError(400, 'invalid_json'); }
       }
-      if (pathname === '/api/health') return json(res, 200, { ok: true, mode: 'local-auth-beta' });
+      if (pathname === '/api/health') return json(res, 200, { ok: true, mode: cloud ? 'app-service-auth-beta' : 'local-auth-beta' });
       if (pathname === '/api/client-config') {
         initializeBrowser(req, res);
-        return config ? json(res, 200, { configured: true, ...config, callbackPath: '/auth/callback' }) : json(res, 503, { configured: false });
+        const selection = config && cloud ? await librarySelection() : null;
+        return config ? json(res, 200, { configured: true, ...config, callbackPath: '/auth/callback',
+          ...(cloud ? { mode: 'app-service', catalog: 'full', ...selection } : {}) }) : json(res, 503, { configured: false });
       }
       if (pathname === '/api/logout') {
         const id = cookieId(req);
@@ -354,7 +395,7 @@ function createServer(options = {}) {
           for (const [key, session] of sessions) if (session.browserId === browserId) sessions.delete(key);
         }
         if (id) sessions.delete(id);
-        clearCookie(res);
+        clearSessionCookie(res);
         return json(res, 200, { authenticated: false });
       }
       if (pathname === '/api/session' && req.method === 'POST') {
@@ -385,20 +426,68 @@ function createServer(options = {}) {
         const id = crypto.randomBytes(32).toString('base64url');
         const session = { ...validated, token, pending: null, browserId };
         sessions.set(id, session);
-        res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + maxAge);
-        return json(res, 200, sessionJson(session));
+        res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + maxAge + (cloud ? '; Secure' : ''));
+        return json(res, 200, await sessionJson(session));
       }
       if (pathname === '/api/session') {
         const session = await sessionFor(req);
-        if (!session) { clearCookie(res); return json(res, 401, { authenticated: false }); }
-        return json(res, 200, sessionJson(session));
+        if (!session) { clearSessionCookie(res); return json(res, 401, { authenticated: false }); }
+        return json(res, 200, await sessionJson(session));
       }
       // Authorize the whole photo namespace before looking up a filename. No
       // unauthorized image/manifest bytes or existence information escape.
       if (pathname.startsWith('/photos/')) {
         const session = await sessionFor(req);
-        if (!session) { clearCookie(res); return json(res, 401, { authenticated: false }); }
+        if (!session) { clearSessionCookie(res); return json(res, 401, { authenticated: false }); }
         if (!authorized(session.user.id)) return json(res, 403, { error: 'forbidden' });
+        if (cloud) {
+          const match = /^\/photos\/onedrive\/([a-z0-9][a-z0-9_-]{0,47})\/(gallery\.json|[a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))$/.exec(pathname);
+          if (!match) throw new RequestError(404, 'not_found');
+          if (activePhotoRequests >= 12) throw new RequestError(503, 'photo_capacity');
+          activePhotoRequests++;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 20000);
+          timer.unref();
+          const cancelRead = () => controller.abort();
+          res.once('close', cancelRead);
+          let opened;
+          async function stillAuthorized() {
+            const current = await sessionFor(req);
+            if (!current) throw new RequestError(401, 'session_expired');
+            if (!authorized(current.user.id)) throw new RequestError(403, 'forbidden');
+            const currentSelection = await librarySelection(controller.signal);
+            if (!currentSelection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
+            if (controller.signal.aborted || res.destroyed) throw new RequestError(503, 'photo_unavailable');
+          }
+          try {
+            const selection = await librarySelection(controller.signal);
+            if (!selection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
+            const photoSource = sourceFor(match[1]);
+            if (match[2] === 'gallery.json') {
+              const manifest = await photoSource.manifest(controller.signal);
+              await stillAuthorized();
+              return json(res, 200, manifest);
+            }
+            opened = await photoSource.openPhoto(pathname.slice(1), controller.signal);
+            await stillAuthorized();
+            const gate = new Transform({ transform(chunk, encoding, callback) {
+              stillAuthorized().then(() => callback(null, chunk), callback);
+            } });
+            res.writeHead(200, { 'Content-Type': opened.contentType, 'Content-Length': opened.contentLength });
+            await pipeline(opened.stream, gate, res, { signal: controller.signal });
+            return;
+          } catch (error) {
+            if (error instanceof RequestError) throw error;
+            const { BlobSourceError } = require('./blob-source.cjs');
+            throw new RequestError(error instanceof BlobSourceError && error.status === 404 ? 404 : 503, 'photo_unavailable');
+          } finally {
+            clearTimeout(timer);
+            res.removeListener('close', cancelRead);
+            controller.abort();
+            if (opened?.stream && !opened.stream.destroyed) opened.stream.destroy();
+            activePhotoRequests--;
+          }
+        }
         if (pathname === MANIFEST_PATH) return json(res, 200, { version: 1, images: PHOTO_NAMES.map((name) => PHOTO_PREFIX.slice(1) + name) });
         const name = PHOTO_NAMES.find((item) => pathname === PHOTO_PREFIX + item);
         if (!name) throw new RequestError(404, 'not_found');
@@ -408,7 +497,7 @@ function createServer(options = {}) {
         // Logout, expiry, cache expiration and UUID revocation during disk I/O
         // also fail closed before image delivery.
         const currentSession = await sessionFor(req);
-        if (!currentSession) { clearCookie(res); return json(res, 401, { authenticated: false }); }
+        if (!currentSession) { clearSessionCookie(res); return json(res, 401, { authenticated: false }); }
         if (!authorized(currentSession.user.id)) return json(res, 403, { error: 'forbidden' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': bytes.length });
         return res.end(bytes);
@@ -437,12 +526,19 @@ function createServer(options = {}) {
 
 module.exports = { createServer };
 if (require.main === module) {
-  const server = createServer();
-  server.on('error', () => {
-    process.stderr.write('Could not start the local beta on 127.0.0.1:8683.\n');
+  try {
+    const runtime = resolveRuntime();
+    const server = createServer({ runtime });
+    server.on('error', () => {
+      process.stderr.write('Could not start the Origami beta server.\n');
+      process.exitCode = 1;
+    });
+    server.listen(runtime.port, runtime.bind, () => {
+      process.stdout.write(runtime.mode === 'local' ? 'Origami local-auth-beta: http://localhost:8683 (loopback only).\n' : 'Origami app-service-auth-beta started.\n');
+    });
+  } catch (_) {
+    // Configuration failures must not log environment values or credential errors.
+    process.stderr.write('Origami beta startup rejected: check runtime configuration.\n');
     process.exitCode = 1;
-  });
-  server.listen(DEFAULT_PORT, '127.0.0.1', () => {
-    process.stdout.write('Origami local-auth-beta: http://localhost:8683 (loopback only).\n');
-  });
+  }
 }

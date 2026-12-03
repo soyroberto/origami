@@ -17,5 +17,7 @@ button:disabled { opacity: .45; cursor: wait; }
 .access-note { font-size: 12px; color: #8f9da1; margin-top: 30px; }
 .gallery-controls { position: fixed; z-index: 200; top: 12px; right: 12px; opacity: .25; transition: opacity .15s; }
 .gallery-controls:hover, .gallery-controls:focus-within { opacity: 1; }
-.gallery-controls button { padding: 7px 11px; font-size: 12px; background: #111b; color: #eee; border-color: #666; }
+.gallery-controls { display: flex; align-items: center; gap: 7px; }
+.gallery-controls button, .gallery-controls select { padding: 7px 11px; font-size: 12px; background: #111b; color: #eee; border: 1px solid #666; border-radius: 8px; font-family: inherit; }
+.library-label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (max-height: 560px) { .access-panel { align-items: flex-start; height: 100dvh; } }

@@ -11,6 +11,20 @@
 }(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
+  function selectedLibrary(search, libraries, fallback) {
+    var values = new URLSearchParams(search || '').getAll('library');
+    if (values.length > 1) throw new Error('Ambiguous library');
+    var library = values.length ? values[0] : fallback;
+    if (typeof library !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$(?![\s\S])/.test(library) || libraries.indexOf(library) < 0) {
+      throw new Error('Unavailable library');
+    }
+    return library;
+  }
+
+  function libraryUrl(library, fallback) {
+    return library === fallback ? '/' : '/?library=' + encodeURIComponent(library);
+  }
+
   function createFlow(options) {
     var client = options.client, generation = 0, timer = null, stopped = false;
     var schedule = options.schedule || setTimeout, cancel = options.cancel || clearTimeout;
@@ -37,7 +51,8 @@
         if (result.authenticated !== true || !result.user || typeof result.user.id !== 'string') {
           throw new Error('Invalid server session');
         }
-        emit({phase: result.authorized === true ? 'authorized' : 'pending', user: result.user});
+        emit({phase: result.authorized === true ? 'authorized' : 'pending', user: result.user,
+          ...(Array.isArray(result.libraries) ? {libraries: result.libraries, library: result.library} : {})});
         timer = schedule(function () { timer = null; sync(); }, 30000);
       } catch (error) {
         if (turn === generation && !stopped) emit({phase: 'error', message: 'No se pudo verificar tu sesión o permiso. Reintenta sin abrir la galería.'});
@@ -48,6 +63,7 @@
       clearTimer(); ++generation;
       emit({phase: 'redirecting'});
       try {
+        if (options.beforeSignIn) options.beforeSignIn();
         var params = {provider: provider, options: {redirectTo: options.callbackUrl, queryParams: {prompt: 'select_account'}}};
         if (provider === 'azure') params.options.scopes = 'email';
         var response = await client.auth.signInWithOAuth(params);
@@ -77,6 +93,9 @@
     var google = doc.getElementById('sign-in-google'), microsoft = doc.getElementById('sign-in-microsoft');
     var retry = doc.getElementById('check-access'), logout = doc.getElementById('sign-out');
     if (!status || !galleryElement) return;
+    var librarySelect = doc.getElementById('gallery-library'), libraryIds = ['spotify'];
+    var defaultLibrary = 'spotify', libraryId = 'spotify';
+    var libraryStorageKey = 'origami-beta-oauth-library';
     var mounted = false;
     function lockGallery() {
       galleryElement.hidden = true;
@@ -93,6 +112,24 @@
       gallery.empty().removeData('shiftingtiles-source').removeData('shiftingtiles-layout');
       mounted = false;
     }
+    function updateLibraries(ids, fallback) {
+      if (!Array.isArray(ids) || ids.length > 20 || new Set(ids).size !== ids.length) throw new Error('Invalid libraries');
+      for (var n = 0; n < ids.length; n++) selectedLibrary('', ids, ids[n]);
+      if (ids.length ? ids.indexOf(fallback) < 0 : fallback !== null) throw new Error('Invalid default library');
+      libraryIds = ids.slice(); defaultLibrary = fallback;
+      if (!librarySelect) return;
+      var labels = {spotify: 'Spotify', instagram: 'Instagram', bing: 'Bing', mx2026: 'MX2026'};
+      librarySelect.textContent = '';
+      for (var i = 0; i < libraryIds.length; i++) {
+        var option = doc.createElement('option');
+        option.value = libraryIds[i]; option.textContent = labels[libraryIds[i]] || libraryIds[i];
+        librarySelect.appendChild(option);
+      }
+      if (libraryIds.indexOf(libraryId) >= 0) librarySelect.value = libraryId;
+      else librarySelect.selectedIndex = -1;
+      librarySelect.disabled = !libraryIds.length;
+      librarySelect.hidden = libraryIds.length < 2 && libraryIds.indexOf(libraryId) >= 0;
+    }
     function render(state) {
       var authenticated = state.phase === 'authorized' || state.phase === 'pending';
       google.hidden = microsoft.hidden = authenticated;
@@ -108,6 +145,15 @@
       else if (state.phase === 'pending') status.textContent = 'Tu identidad está verificada, pero aún no tiene permiso. El propietario debe autorizar este UUID y después puedes comprobar el acceso.';
       else if (state.phase === 'error') status.textContent = state.message;
       else if (state.phase === 'authorized') {
+        if (state.libraries) updateLibraries(state.libraries, state.library);
+        if (libraryIds.indexOf(libraryId) < 0) {
+          lockGallery(); controls.hidden = false;
+          status.textContent = libraryIds.length ? 'Esta biblioteca ya no está habilitada. Elige otra biblioteca en el selector.' : 'No hay bibliotecas habilitadas. El propietario debe configurar ONEDRIVE_LIBRARIES.';
+          return;
+        }
+        // getSession has consumed PKCE before this state. The shared gallery
+        // resolves its manifest relatively, so leave /auth/callback first.
+        if (win.location.pathname === '/auth/callback') win.history.replaceState(null, '', libraryUrl(libraryId, defaultLibrary));
         panel.hidden = true;
         galleryElement.hidden = false;
         controls.hidden = false;
@@ -115,7 +161,7 @@
           var gallery = win.jQuery(galleryElement);
           win.ShiftingTilesPlayer.attach(gallery);
           win.ShiftingTilesPhotos.mount(gallery, [], {
-            libraryId: 'spotify', refreshMs: 60000, aspectSelection: true,
+            libraryId: libraryId, refreshMs: 60000, aspectSelection: true,
             dynamicRows: {enabled: true, probability: 0.25, minTransitionsBetweenChanges: 3, minTileWidth: 160, minTileHeight: 100}
           });
           mounted = true;
@@ -126,16 +172,40 @@
       init = init || {};
       var headers = Object.assign({'Content-Type': 'application/json'}, init.headers || {});
       var response = await win.fetch(url, Object.assign({}, init, {headers: headers, credentials: 'same-origin', cache: 'no-store'}));
-      if (!response.ok) throw new Error('Local API unavailable: ' + response.status);
+      if (!response.ok) throw new Error('Beta API unavailable: ' + response.status);
       return response.json();
     }
     try {
       var config = await request('/api/client-config');
       if (!config.configured || !win.supabase || typeof win.supabase.createClient !== 'function') throw new Error('Configuration unavailable');
+      if (config.mode === 'app-service') {
+        updateLibraries(config.libraries, config.library);
+        var note = doc.getElementById('access-note');
+        if (note) note.textContent = 'Catálogo completo de las bibliotecas autorizadas. El sitio público anterior y la sincronización siguen sin cambios.';
+      }
+      var callbackLibrary = defaultLibrary;
+      if (win.location.pathname === '/auth/callback') {
+        try {
+          var remembered = win.sessionStorage.getItem(libraryStorageKey);
+          if (remembered !== null) callbackLibrary = remembered;
+          win.sessionStorage.removeItem(libraryStorageKey);
+        } catch (storageError) { /* The explicit URL/default remains usable without browser storage. */ }
+      }
+      libraryId = libraryIds.length || new URLSearchParams(win.location.search).has('library') ? selectedLibrary(win.location.search, libraryIds, callbackLibrary) : null;
+      if (librarySelect) {
+        updateLibraries(libraryIds, defaultLibrary);
+        librarySelect.addEventListener('change', function () {
+          var next = selectedLibrary('?library=' + encodeURIComponent(librarySelect.value), libraryIds, defaultLibrary);
+          win.location.assign(libraryUrl(next, defaultLibrary));
+        });
+      }
       var client = win.supabase.createClient(config.supabaseUrl, config.publishableKey, {
         auth: {flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true}
       });
-      var flow = createFlow({client: client, request: request, callbackUrl: win.location.origin + '/auth/callback', onState: render});
+      var flow = createFlow({client: client, request: request, callbackUrl: win.location.origin + '/auth/callback', onState: render,
+        beforeSignIn: function () {
+          try { win.sessionStorage.setItem(libraryStorageKey, libraryId); } catch (storageError) { /* No credential is stored here. */ }
+        }});
       google.addEventListener('click', function () { flow.signIn('google'); });
       microsoft.addEventListener('click', function () { flow.signIn('azure'); });
       retry.addEventListener('click', function () { flow.sync(); });
@@ -147,13 +217,13 @@
       }).data.subscription;
       await flow.sync();
       // PKCE has already consumed its callback. Never leave codes in the visible URL.
-      if (win.location.pathname === '/auth/callback') win.history.replaceState(null, '', '/');
+      if (win.location.pathname === '/auth/callback') win.history.replaceState(null, '', libraryUrl(libraryId, defaultLibrary));
       win.addEventListener('pagehide', function () { flow.stop(); subscription.unsubscribe(); lockGallery(); }, {once: true});
       win.OrigamiAuthBeta.flow = flow;
     } catch (error) {
       lockGallery();
-      status.textContent = 'La prueba aún no está configurada. Comprueba beta/config.local.json y ejecuta npm run beta:build. No se cargarán fotos.';
+      status.textContent = 'La prueba aún no está configurada. Comprueba la configuración de la beta y su SDK. No se cargarán fotos.';
     }
   }
-  return {createFlow: createFlow, boot: boot};
+  return {createFlow: createFlow, boot: boot, selectedLibrary: selectedLibrary, libraryUrl: libraryUrl};
 }));

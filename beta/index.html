@@ -21,7 +21,7 @@
 <body>
   <main id="access-panel" class="access-panel">
     <section class="access-card" aria-labelledby="access-title">
-      <p class="eyebrow">ORIGAMI · BETA LOCAL</p>
+      <p class="eyebrow">ORIGAMI · BETA DE ACCESO</p>
       <h1 id="access-title">Acceso a tus fotos</h1>
       <p>Identifícate con tu cuenta habitual. Solo las personas autorizadas pueden abrir la galería de prueba.</p>
       <p id="auth-status" role="status" aria-live="polite">Comprobando configuración…</p>
@@ -32,11 +32,13 @@
         <button id="sign-out" type="button" hidden>Cerrar sesión</button>
       </div>
       <p id="auth-identity" class="identity" hidden></p>
-      <p class="access-note">Prueba con ocho muestras locales. Esta versión no modifica la sincronización ni vuelve privadas las fotos del sitio público.</p>
+      <p id="access-note" class="access-note">Prueba con ocho muestras locales. Esta versión no modifica la sincronización ni vuelve privadas las fotos del sitio público.</p>
     </section>
   </main>
   <div class="gallery" id="private-gallery" hidden aria-label="Galería de prueba autorizada"></div>
   <nav id="gallery-controls" class="gallery-controls" hidden aria-label="Controles de sesión">
+    <label for="gallery-library" class="library-label">Biblioteca</label>
+    <select id="gallery-library" aria-label="Biblioteca" disabled></select>
     <button id="gallery-sign-out" type="button">Cerrar sesión</button>
   </nav>
 </body>

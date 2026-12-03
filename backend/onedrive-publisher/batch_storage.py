@@ -15,6 +15,8 @@ from config import LIBRARY_ID, MANAGED_PATH, TYPES, PublisherError
 from storage import BlobStore
 
 CONTROL_BLOB = "publisher-work.json"
+LIBRARY_INDEX_BLOB = "photos/onedrive/libraries.json"
+MAX_LIBRARY_INDEX_BYTES = 4096
 MAX_CONTROL_BYTES = 256 * 1024
 MAX_CHUNK_BYTES = 4 * 1024 * 1024
 MAX_ORIGINAL_BYTES = 50 * 1024 * 1024
@@ -245,6 +247,44 @@ class BatchStore(BlobStore):
                 raise PublisherError("foreign_copy_collision") from None
             if info != {"bytes": len(content), "sha256": sha256}:
                 raise PublisherError("foreign_copy_collision")
+        self.guard()
+
+    def publish_library_index(self, data):
+        """Publish only the fixed, bounded discovery index under the primary lease."""
+        if (not isinstance(data, dict) or set(data) != {"version", "libraries"}
+                or type(data["version"]) is not int or data["version"] != 1
+                or not isinstance(data["libraries"], list) or len(data["libraries"]) > 20
+                or any(not isinstance(ident, str) or not LIBRARY_ID.fullmatch(ident)
+                       for ident in data["libraries"])
+                or len(set(data["libraries"])) != len(data["libraries"])):
+            raise PublisherError("invalid_library_index")
+        raw = _json_bytes(data, MAX_LIBRARY_INDEX_BYTES, "invalid_library_index")
+        settings = ContentSettings(content_type="application/json", cache_control="no-store")
+        self.guard()
+        blob = self.public.get_blob_client(LIBRARY_INDEX_BLOB)
+        try:
+            props = blob.get_blob_properties()
+        except ResourceNotFoundError:
+            self.guard()
+            blob.upload_blob(raw, overwrite=False, content_settings=settings)
+        else:
+            size, etag = _field(props, "size"), _field(props, "etag")
+            if (type(size) is not int or not 0 <= size <= MAX_LIBRARY_INDEX_BYTES
+                    or not isinstance(etag, str) or not etag):
+                raise PublisherError("invalid_library_index")
+            self._check_lease()
+            previous = blob.download_blob(offset=0, length=MAX_LIBRARY_INDEX_BYTES + 1,
+                                          etag=etag,
+                                          match_condition=MatchConditions.IfNotModified).readall()
+            if not isinstance(previous, bytes) or len(previous) != size or len(previous) > MAX_LIBRARY_INDEX_BYTES:
+                raise PublisherError("invalid_library_index")
+            value = _json_value(previous, "invalid_library_index")
+            self.guard()
+            if isinstance(value, dict) and type(value.get("version")) is int and value == data:
+                return  # Preserve the ETag and avoid writes for equivalent JSON.
+            blob.upload_blob(raw, overwrite=True, etag=etag,
+                             match_condition=MatchConditions.IfNotModified,
+                             content_settings=settings)
         self.guard()
 
     def publish(self, data, name="gallery.json"):

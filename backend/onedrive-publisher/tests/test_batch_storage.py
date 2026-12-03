@@ -11,7 +11,7 @@ from azure.core.exceptions import (HttpResponseError, ResourceExistsError,
 
 import batch_storage
 from batch_storage import (BatchStore, CONTROL_BLOB, MAX_CHUNK_BYTES,
-                           MAX_CONTROL_BYTES)
+                           MAX_CONTROL_BYTES, LIBRARY_INDEX_BLOB)
 from config import Config, PublisherError, photo_path
 from storage import initial_state, validate_state
 
@@ -30,7 +30,7 @@ def blob_mock():
 def azure_store():
     private = Mock(spec=["get_blob_client", "get_container_properties", "create_container"])
     public = Mock(spec=["get_blob_client", "get_container_properties", "list_blobs", "create_container"])
-    state, work, original, gallery = [blob_mock() for _ in range(4)]
+    state, work, original, gallery, index = [blob_mock() for _ in range(5)]
     chunks = {}
 
     def private_blob(name):
@@ -41,7 +41,8 @@ def azure_store():
         return chunks.setdefault(name, blob_mock())
 
     private.get_blob_client.side_effect = private_blob
-    public.get_blob_client.side_effect = lambda name: gallery if name == "gallery.json" else original
+    public.get_blob_client.side_effect = lambda name: (index if name == LIBRARY_INDEX_BLOB
+                                                     else gallery if name == "gallery.json" else original)
     service = Mock(spec=["get_container_client", "close"])
     service.get_container_client.side_effect = lambda name: public if name == "$web" else private
     store = BatchStore(Config(False, [], ""), service=service)
@@ -51,12 +52,12 @@ def azure_store():
     gallery.acquire_lease.return_value = own_lease
     yield SimpleNamespace(store=store, private=private, public=public, state=state,
                           work=work, original=original, gallery=gallery, chunks=chunks,
-                          primary=primary, own_lease=own_lease)
+                          primary=primary, own_lease=own_lease, index=index)
     # None of the new methods may create resources, delete blobs, or write primary state.
     private.create_container.assert_not_called()
     public.create_container.assert_not_called()
     state.upload_blob.assert_not_called()
-    for blob in [state, work, original, gallery, *chunks.values()]:
+    for blob in [state, work, original, gallery, index, *chunks.values()]:
         blob.delete_blob.assert_not_called()
 
 
@@ -297,7 +298,7 @@ def test_read_chunk_digest_tampering_and_oversize(azure_store):
     blob.download_blob.assert_not_called()
 
 
-@pytest.mark.parametrize("operation", ["load_control", "read_chunk", "put_chunk", "inspect_original", "upload_original", "publish", "public_inventory", "save_control"])
+@pytest.mark.parametrize("operation", ["load_control", "read_chunk", "put_chunk", "inspect_original", "upload_original", "publish", "public_inventory", "save_control", "publish_library_index"])
 def test_primary_lease_loss_fences_every_operation_before_azure(azure_store, operation):
     a = azure_store
     a.primary.renew.side_effect = RuntimeError("private failure diagnostics")
@@ -310,6 +311,7 @@ def test_primary_lease_loss_fences_every_operation_before_azure(azure_store, ope
         "publish": lambda: a.store.publish(MANIFEST),
         "public_inventory": lambda: a.store.public_inventory("spotify"),
         "save_control": lambda: a.store.save_control({}),
+        "publish_library_index": lambda: a.store.publish_library_index({"version": 1, "libraries": ["spotify"]}),
     }
     with pytest.raises(PublisherError, match="^lease_lost$"):
         calls[operation]()

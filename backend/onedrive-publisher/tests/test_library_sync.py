@@ -21,6 +21,7 @@ def item(ident='spotify'):
 class Shared(FakeStore):
     def __init__(self):
         super().__init__(); self.controls={};self.manifests={};self.control_reads=[]
+        self.library_index=None;self.index_publications=[]
         self.durable.update(owner='owner',connected=True,client_id='client',cache='{}')
         self.public=SimpleNamespace(get_blob_client=lambda name:SimpleNamespace(exists=lambda:name in self.manifests))
         self.memory=BatchMemory();self.uploads=[];self.metadata={}
@@ -31,6 +32,13 @@ class Shared(FakeStore):
     def publish(self,data,name='gallery.json'):
         if self.fail_publish:raise PublisherError('simulated_publish_failure')
         self.manifests[name]=copy.deepcopy(data)
+    def publish_library_index(self,data):
+        from config import LIBRARY_ID
+        assert set(data)=={'version','libraries'} and type(data['version']) is int and data['version']==1
+        assert isinstance(data['libraries'],list) and len(data['libraries'])<=20
+        assert all(isinstance(ident,str) and LIBRARY_ID.fullmatch(ident) for ident in data['libraries'])
+        assert len(set(data['libraries']))==len(data['libraries'])
+        self.library_index=copy.deepcopy(data);self.index_publications.append(copy.deepcopy(data))
     def public_inventory(self,library_id):
         return {name:{'bytes':len(data),'sha256':self.metadata[name]} for name,data in self.blobs.items()
                 if name.startswith('photos/onedrive/'+library_id+'/')}
@@ -51,7 +59,7 @@ def seed_all(base):
 
 
 def cfg(libraries=None,**kw):
-    return Config(True,libraries or [Library('spotify','Musica/Spotify',True),Library('instagram','Instagram',True)],'client',**kw)
+    return Config(True,libraries if libraries is not None else [Library('spotify','Musica/Spotify',True),Library('instagram','Instagram',True)],'client',**kw)
 
 
 def test_projected_state_never_contains_other_library_images():

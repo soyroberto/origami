@@ -9,7 +9,7 @@ import copy
 from dataclasses import replace
 import time
 
-from config import LIBRARY_ID, PublisherError, manifest
+from config import LIBRARY_ID, PublisherError, library_index, manifest
 from resumable import run_resumable, validate_control
 from storage import validate_state
 
@@ -151,11 +151,13 @@ def run_libraries(store, config, start_new=True, deadline=None, engine=run_resum
                   clock=time.monotonic, now=time.time):
     if not config.enabled:
         return {"status": "disabled"}
+    # The primary lease is already held by the timer. Configuration discovery
+    # must not wait for copy progress, readiness, or an enabled library.
+    index = library_index(config.libraries)
+    store.publish_library_index(index)
     libraries = [lib for lib in config.libraries if lib.enabled]
     if not libraries:
         return {"status": "idle"}
-    if len(libraries) > 20 or len({lib.id for lib in libraries}) != len(libraries):
-        raise PublisherError("invalid_library_configuration")
     end = min(clock() + config.run_seconds, deadline if deadline is not None else clock() + config.run_seconds)
     coordinator = _coordinator(store.load_control(name=COORDINATOR))
     active = {lib.id for lib in libraries}

@@ -82,6 +82,22 @@ def libraries(raw):
         raise PublisherError("invalid_ONEDRIVE_LIBRARIES") from None
 
 
+def library_index(libs):
+    """Validate the complete configuration before projecting enabled public IDs."""
+    if not isinstance(libs, list) or len(libs) > 20:
+        raise PublisherError("invalid_library_configuration")
+    seen, enabled = set(), []
+    for lib in libs:
+        if (not isinstance(lib, Library) or not isinstance(lib.id, str)
+                or not LIBRARY_ID.fullmatch(lib.id) or lib.id in seen
+                or not isinstance(lib.enabled, bool)):
+            raise PublisherError("invalid_library_configuration")
+        seen.add(lib.id)
+        if lib.enabled:
+            enabled.append(lib.id)
+    return {"version": 1, "libraries": enabled}
+
+
 @dataclass(frozen=True)
 class Config:
     enabled: bool
