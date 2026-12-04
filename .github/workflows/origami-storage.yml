@@ -1,153 +1,22 @@
-name: Deploy Origami to Azure Storage
+name: Legacy static deployment retired
 
-# Deployment is gated until the owner completes GitHub and Azure configuration.
+# The authenticated App Service is the production entry point.
+# Never upload public website assets to $web from pushes to main again.
+# Azure deployments remain owner-guided through Cloud Shell.
 "on":
-  push:
-    branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: origami-storage
-  cancel-in-progress: false
-
-env:
-  BETA_STORAGE_ACCOUNT: saauxfotos
-  AZURE_STORAGE_AUTH_MODE: login
-  AZURE_CORE_OUTPUT: none
+permissions: {}
 
 jobs:
-  deploy:
-    # Empty/missing ORIGAMI_DEPLOY_ENABLED is false: initial pushes never deploy.
-    if: github.ref == 'refs/heads/main' && github.repository == 'soyroberto/origami' && vars.ORIGAMI_DEPLOY_ENABLED == 'true'
+  notice:
+    if: github.repository == 'soyroberto/origami'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment:
-      name: beta
-      url: ${{ vars.BETA_WEBSITE_URL }}
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        shell: bash
-
+    timeout-minutes: 1
     steps:
-      - name: Check out the triggering main commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Validate deployment configuration
-        env:
-          BETA_AZURE_CLIENT_ID: ${{ secrets.BETA_AZURE_CLIENT_ID }}
-          BETA_AZURE_TENANT_ID: ${{ secrets.BETA_AZURE_TENANT_ID }}
-          BETA_AZURE_SUBSCRIPTION_ID: ${{ secrets.BETA_AZURE_SUBSCRIPTION_ID }}
-          BETA_WEBSITE_URL: ${{ vars.BETA_WEBSITE_URL }}
+      - name: Explain the retired static deployment
         run: |
-          set -euo pipefail
-          for setting in BETA_AZURE_CLIENT_ID BETA_AZURE_TENANT_ID BETA_AZURE_SUBSCRIPTION_ID BETA_WEBSITE_URL; do
-            if [[ -z "${!setting}" ]]; then
-              echo "::error::Missing deployment environment setting: $setting. See docs/configuracion-origami.md."
-              exit 1
-            fi
-          done
-          if [[ ! "$BETA_WEBSITE_URL" =~ ^https://saauxfotos(\.z[0-9]+)?\.web\.core\.windows\.net/?$ ]]; then
-            echo "::error::BETA_WEBSITE_URL must be the HTTPS static website endpoint for saauxfotos."
-            exit 1
-          fi
-          command -v az >/dev/null
-          command -v python3 >/dev/null
-
-      - name: Package only public website assets
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/prepare_static_site.py \
-            --repo "$GITHUB_WORKSPACE" \
-            --output "$RUNNER_TEMP/origami-site"
-
-      - name: Authenticate to Azure using GitHub OIDC
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
-        with:
-          client-id: ${{ secrets.BETA_AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.BETA_AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.BETA_AZURE_SUBSCRIPTION_ID }}
-          audience: api://AzureADTokenExchange
-
-      - name: Upload assets without deleting existing blobs
-        run: |
-          set -euo pipefail
-          az storage blob upload-batch \
-            --account-name "$BETA_STORAGE_ACCOUNT" \
-            --auth-mode login \
-            --destination '$web' \
-            --source "$RUNNER_TEMP/origami-site/assets" \
-            --overwrite true \
-            --content-cache-control 'public, max-age=300' \
-            --only-show-errors \
-            --output none
-
-      # An explicit extensionless HTML blob serves /acercade without a router/CDN.
-      - name: Publish the exact /acercade document
-        run: |
-          set -euo pipefail
-          az storage blob upload \
-            --account-name "$BETA_STORAGE_ACCOUNT" \
-            --auth-mode login \
-            --container-name '$web' \
-            --name acercade \
-            --file "$RUNNER_TEMP/origami-site/assets/acercade.html" \
-            --overwrite true \
-            --content-type 'text/html; charset=utf-8' \
-            --content-cache-control 'no-cache' \
-            --only-show-errors \
-            --output none
-
-      - name: Publish index after its assets
-        run: |
-          set -euo pipefail
-          az storage blob upload \
-            --account-name "$BETA_STORAGE_ACCOUNT" \
-            --auth-mode login \
-            --container-name '$web' \
-            --name index.html \
-            --file "$RUNNER_TEMP/origami-site/entrypoint/index.html" \
-            --overwrite true \
-            --content-type 'text/html; charset=utf-8' \
-            --content-cache-control 'no-cache' \
-            --only-show-errors \
-            --output none
-
-      - name: Verify the public Origami endpoint
-        env:
-          BETA_WEBSITE_URL: ${{ vars.BETA_WEBSITE_URL }}
-        run: |
-          set -euo pipefail
-          base_url="${BETA_WEBSITE_URL%/}"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-            --connect-timeout 15 --max-time 60 \
-            "$base_url/index.html?deployment=$GITHUB_SHA" \
-            --output "$RUNNER_TEMP/shiftingtiles-beta-index.html"
-          if ! cmp --silent "$RUNNER_TEMP/origami-site/entrypoint/index.html" "$RUNNER_TEMP/shiftingtiles-beta-index.html"; then
-            echo "::error::The beta endpoint did not return the deployed index.html."
-            exit 1
-          fi
-          for asset in version.js acercade.html jquery-1.8.3.js less-2.5.1.min.js album-queue.js shiftingtiles.js gallery-source.js gallery-layout.js gallery-player.js shiftingtiles.less f1.jpeg; do
-            curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
-              --connect-timeout 15 --max-time 60 \
-              "$base_url/$asset?deployment=$GITHUB_SHA" --output /dev/null
-          done
-          curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
-            --connect-timeout 15 --max-time 60 \
-            "$base_url/acercade?deployment=$GITHUB_SHA" \
-            --output "$RUNNER_TEMP/origami-about.html"
-          cmp --silent "$RUNNER_TEMP/origami-site/assets/acercade.html" "$RUNNER_TEMP/origami-about.html"
-          {
-            echo '## Origami deployment'
-            echo "Website: $base_url"
-            echo 'Storage account: saauxfotos'
-            echo "Commit: $GITHUB_SHA"
-            echo 'Only packaged website files were uploaded; no blobs were deleted.'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo 'The Azure Storage static website deployment has been retired.'
+          echo 'Production uses the authenticated App Service; see docs/azure-auth-beta.md.'
+          echo 'Use reproducible main artifacts and the owner-guided Cloud Shell procedure.'
+          echo 'This workflow does not authenticate to Azure or upload/delete any files.'

@@ -1,45 +1,54 @@
 # Origami 0.9
 
-Galería animada de fotos de OneDrive, basada en la implementación web de Shifting Tiles. Comienza con ocho fotos —cuatro por fila— y divide o compacta ocasionalmente algunos bloques para mostrar entre cuatro y seis fotos por fila, si el espacio y el álbum lo permiten. Conserva las transiciones Single/Duo y las bibliotecas separadas. El publicador incremental convierte HEIC/HEIF a JPEG para los navegadores, sin modificar los originales OneDrive.
+Galería animada de fotos de OneDrive, basada en la implementación web de Shifting Tiles. Google mediante Supabase Auth identifica al usuario; el servidor autoriza su UUID y entrega fotos privadas desde Azure Blob mediante Managed Identity. El sincronizador conserva las bibliotecas separadas y convierte HEIC/HEIF a JPEG sin modificar los originales OneDrive.
 
-La versión tiene una única definición en `version.js`: **0.9.5**. Su etiqueta es `v0.9.5`; la presentación abreviada es **Origami 0.9**. Las etiquetas históricas `v0.9.0` a `v0.9.4` permanecen intactas.
+## Producción temporal
 
-Las filas usan una medida de ancho común y pueden tener distintas combinaciones y cantidades de bloques, sin imponer tres columnas idénticas. El arranque evalúa particiones modulares pequeñas; después conserva grupos y módulos al redimensionar. Los bloques Duo comparten el eje de sus dos fotos. Las líneas se desplazan durante la animación y recuperan la cuadrícula al terminar; las casillas se llenan con una sola foto sin relleno desenfocado, usando `cover`: puede recortar sus bordes, pero no deforma la imagen. Los separadores permanecen sin cambios.
+URL canónica elegida por el propietario el 4 diciembre 2026:
 
-## Código y configuración
+https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net
 
-Repositorio independiente: https://github.com/soyroberto/origami
+Se reutilizan App Service Linux F1 en Melbourne y los recursos actuales. El nombre Azure `origami-auth-beta` y la carpeta `beta/` son históricos: no hace falta renombrarlos ni crear recursos para promover el código. `npm start` ejecuta el servidor autenticado. El `index.html` de la raíz queda como frontend legado; no es la entrada servida por la Web App ni debe publicarse de nuevo como sitio estático.
 
-`main` parte del commit `647b875` de la rama `beta` anterior. Las ramas remotas históricas se conservan como `legacy/*`, con sus commits y autores intactos. No se hizo merge al `main` o `master` del repositorio legado: https://github.com/soyroberto/shiftingtiles
+`main` contiene la versión promovida y `beta` sigue como rama de desarrollo. El workflow de Storage se retira del despliegue automático y queda como aviso sin credenciales ni escrituras. Los despliegues Azure se hacen con paquetes reproducibles y Cloud Shell guiado. Hacer push a main no despliega la Function, no cambia settings ni cierra por sí solo el sitio público anterior.
 
-Guía para que el propietario configure GitHub y Azure: https://github.com/soyroberto/origami/blob/main/docs/configuracion-origami.md
+El cierre de Storage Static Website requiere su paso operativo y verificación posterior, conservando `$web`, las fotos y la sincronización. No considerar las fotos privadas globalmente mientras el endpoint antiguo o algún proxy siga entregándolas sin sesión. `fx.rober.to` queda para después de elegir y aprobar el alojamiento; no se cambia el plan F1 ni DNS en esta promoción. Microsoft, administrador y Terraform siguen pendientes.
 
-El workflow del sitio está **bloqueado por defecto** mediante `ORIGAMI_DEPLOY_ENABLED`; su activación y la transición desde el repositorio legado se completaron el 23 de noviembre de 2026. Los cambios de `main` se publican mediante el entorno GitHub `beta` y OIDC, sin eliminar las fotos existentes. El publicador permanece en `backend/onedrive-publisher` y se despliega separadamente; este workflow solo publica el frontend.
+## Bibliotecas y autenticación
 
-## Sitio
+Editar únicamente `ONEDRIVE_LIBRARIES` en `func-shiftingtiles-beta-onedrive`. La Function genera `photos/onedrive/libraries.json` en su siguiente ejecución habilitada; la Web App lo lee por Managed Identity y actualiza el menú. `ORIGAMI_LIBRARIES` ya fue retirada. No editar el índice a mano ni duplicar listas.
 
-Se reutilizan los recursos existentes. Direcciones del sitio:
+Solo los UUID incluidos en `ORIGAMI_AUTHORIZED_UUIDS` pueden obtener manifiestos y fotos desde la Web App. Se conserva la configuración Google del proyecto Supabase `origami-auth`; no se añaden permisos OneDrive al login ni credenciales Storage al navegador. Consulta [arquitectura y operación Azure](docs/azure-auth-beta.md) y [configuración de producción](docs/configuracion-origami.md).
 
-- Galería: https://saauxfotos.z26.web.core.windows.net/
-- Acerca de: https://saauxfotos.z26.web.core.windows.net/acercade
+## Galería y versión visual
 
-No se añade ninguna liga desde la raíz a `/acercade`, ni texto permanente sobre las fotografías. Las divisiones se configuran en `index.html` mediante `dynamicRows`; consulta [reproducción de álbumes](docs/album-playback.md). La opción A fue aprobada visualmente: se elimina el relleno desenfocado y se permiten recortes para llenar las casillas. Se favorecen fotos de proporción cercana entre un conjunto acotado de candidatas, sin relegar indefinidamente otros formatos. No se incorpora todavía un administrador de bibliotecas.
+La versión visual tiene una única definición en `version.js`: **0.9.5**, etiqueta histórica `v0.9.5`. Promover autenticación a main no cambia esa etiqueta ni las animaciones. Los releases del servidor se identifican por commit y SHA256 en `release.json`, no reutilizando una etiqueta antigua.
 
-## Desarrollo
+La galería comienza con ocho fotos y divide o compacta algunos bloques para mostrar entre cuatro y seis fotos por fila cuando el espacio y álbum lo permiten. Conserva Single/Duo, alineaciones modulares y la opción A aprobada: una foto por casilla, sin relleno desenfocado y con `cover`, que puede recortar bordes sin deformar. No se añaden sombras, enlaces ni texto permanente a las fotos. Consulta [reproducción de álbumes](docs/album-playback.md).
 
-Se usa JavaScript, jQuery y LESS del proyecto existente. Con Node compatible y Python 3.11 o posterior:
+## Desarrollo y paquetes
+
+Con Node22/24 y Python3.11 o posterior:
 
 ```bash
-npm ci --ignore-scripts
+npm ci
 npm test
 npm run test:package
-python3 .github/scripts/prepare_static_site.py --repo "$PWD" --output "$PWD/.work/site"
+npm run beta
 ```
 
-`package-lock.json` fija las herramientas DOM de desarrollo; no son dependencias de producción. El paquete debe generarse en una carpeta nueva/vacía. Excluye backend, tokens y estado privado. El workflow publica además el blob `acercade` con MIME HTML para que la URL exacta no dependa de una barra final o un router.
+`npm run beta` conserva el servidor de desarrollo local y sus muestras. La configuración cloud solo se usa mediante `ORIGAMI_MODE=app-service` y sus settings Azure. No añadir secretos, listas privadas de usuarios ni fotos a Git.
 
-## Créditos y origen
+Desde un commit limpio, los paquetes reproducibles se generan fuera del repositorio:
 
-Implementación original de Shifting Tiles: https://hermanbanken.github.io/shiftingtiles/
+```bash
+python3 .github/scripts/prepare_auth_release.py --output /ruta/absoluta/nueva/fuera-del-repo
+```
 
-El protector Shifting Tiles de macOS es la inspiración visual; Origami no está afiliado con Apple. El historial original y los archivos de terceros conservan sus atribuciones. No se asignó una licencia nueva.
+Se producen ZIPs separados para Function y Web App, con archivos literales, dependencias fijadas y hashes SHA256. No se incluyen datos, settings privados, tests, Git o node_modules. El script no despliega ni cambia Git. Conservar los paquetes anteriores para rollback; nunca borrar fotos o checkpoints para volver de versión.
+
+## Historial y créditos
+
+Repositorio: https://github.com/soyroberto/origami. Las ramas `legacy/*` conservan el historial y los autores del proyecto original. No se modifica el repositorio legado https://github.com/soyroberto/shiftingtiles.
+
+Implementación original: https://hermanbanken.github.io/shiftingtiles/. El protector Shifting Tiles de macOS es la inspiración visual; Origami no está afiliado con Apple. Se conservan las atribuciones de terceros y no se asigna una licencia nueva.

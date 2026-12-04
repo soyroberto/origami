@@ -29,16 +29,14 @@ test('browser receives only hidden metadata, never links or visible controls', (
   dom.window.close();
 });
 
-test('new main has one correct workflow, explicitly disabled until owner configures it', () => {
+test('main cannot automatically deploy the retired public static website', () => {
   const dir = path.join(ROOT, '.github/workflows');
   assert.deepEqual(fs.readdirSync(dir).filter(n => /\.ya?ml$/.test(n)), ['origami-storage.yml']);
   const text = fs.readFileSync(path.join(dir, 'origami-storage.yml'), 'utf8');
-  assert.ok(text.includes('branches: [main]'));
+  assert.ok(text.includes('workflow_dispatch:'));
+  assert.ok(text.includes('permissions: {}'));
   assert.ok(text.includes("github.repository == 'soyroberto/origami'"));
-  assert.ok(text.includes("github.ref == 'refs/heads/main'"));
-  assert.ok(text.includes("vars.ORIGAMI_DEPLOY_ENABLED == 'true'"));
-  assert.ok(text.includes('--name acercade'));
-  assert.ok(text.includes("--content-type 'text/html; charset=utf-8'"));
-  assert.ok(!/az storage blob delete/.test(text));
-  assert.ok(!/func azure|functionapp deployment/.test(text));
+  assert.ok(!/^\s*push:|^\s*pull_request:|^\s*schedule:/m.test(text));
+  assert.ok(!/azure\/login|\bsecrets\.|id-token:|ORIGAMI_DEPLOY_ENABLED/.test(text));
+  assert.ok(!/az storage|webapp deploy|functionapp deployment|prepare_static_site/.test(text));
 });

@@ -1,6 +1,6 @@
 # Origami: autenticación y bibliotecas unificadas en Azure
 
-La Web App origami-auth-beta funciona en App Service Linux F1 en Melbourne con Google y catálogo completo. Las cinco bibliotecas se comprobaron previamente. El 3 diciembre 2026 se autorizó la unificación y preparación Git antes de producción en fx.rober.to. Este documento describe el código nuevo: todavía requiere desplegar Function primero y Web App después. Main, sitio público, permisos y plan de pago no se cambian durante esta preparación. Microsoft, administrador y Terraform quedan para después.
+La Web App origami-auth-beta funciona en App Service Linux F1 en Melbourne con Google y catálogo completo. Function y Web App unificadas se desplegaron y comprobaron el3diciembre; ORIGAMI_LIBRARIES fue retirada el4diciembre. El usuario autorizó promover a main y eligió producción temporal en https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net. El dominio fx.rober.to queda para después de aprobar alojamiento/coste. Se retira el workflow estático automático; Azure sigue mediante Cloud Shell guiado. No cambiar permisos, recursos ni F1. Microsoft, administrador y Terraform quedan para después. El cierre público requiere su paso operativo y verificación, no ocurre por hacer merge.
 
 ## Una fuente editable para bibliotecas
 
@@ -12,7 +12,7 @@ Editar exclusivamente ONEDRIVE_LIBRARIES en func-shiftingtiles-beta-onedrive. Ma
 
 El índice solo contiene IDs habilitados en orden, nunca rutas OneDrive ni credenciales. Es un archivo generado, no otra lista editable. Se escribe antes del coordinador y motor, incluso cuando la continuación queda idle o la copia deferred; publicar un ID no certifica que sus fotos estén sincronizadas completamente. No se reescribe si la configuración no cambió. Un ID deshabilitado/eliminado desaparece del índice; sus copias y checkpoints se conservan. ONEDRIVE_SYNC_ENABLED=false conserva la guardia sin ningún I/O.
 
-ORIGAMI_LIBRARIES queda obsoleta: el código nuevo la ignora, sin defaults cloud ni fallback. Retirarla del entorno solo después de comprobar el índice real y desplegar la nueva Web App. Hasta entonces el paquete cloud anterior sigue dependiendo de ella.
+ORIGAMI_LIBRARIES es obsoleta y ya fue eliminada del entorno: el código la ignora, sin defaults cloud ni fallback. El4diciembre se confirmó que la sexta biblioteca fb añadida por el propietario apareció automáticamente en índice y menú, sin deployment; a las17:07 su manifiesto contenía87 fotos, sin certificar que toda la copia hubiera terminado. El ejemplo anterior no es una segunda lista configurable. Solo un rollback al paquete anterior a la unificación necesita restaurar la variable desde su respaldo.
 
 ## Lectura y entrega privada
 
@@ -48,7 +48,7 @@ No ampliar roles. npm run beta conserva localhost:8683 y ocho muestras privadas 
 
 ## Versión reproducible y paquetes
 
-Partir de un commit limpio de beta, Node22/24 y Python3. npm ci instala dependencias fijadas en package-lock.json. El empaquetador reconstruye el SDK navegador con esbuild fijado y genera dos ZIPs con archivos literales, nombres ordenados, timestamps fijos, ZIP_STORED y permisos0644. Un release.json externo vincula commit, hashes SHA256 y archivos. No datos, fotos, manifiestos de bibliotecas, settings privados, Git, tests, node_modules o credenciales.
+Partir de un commit limpio de main para producción, Node22/24 y Python3. npm ci instala dependencias fijadas en package-lock.json. El empaquetador reconstruye el SDK navegador con esbuild fijado y genera dos ZIPs con archivos literales, nombres ordenados, timestamps fijos, ZIP_STORED y permisos0644. Un release.json externo vincula commit, hashes SHA256 y archivos. No datos, fotos, manifiestos de bibliotecas, settings privados, Git, tests, node_modules o credenciales. Si los hashes runtime coinciden con el paquete ya probado en Azure, promover el commit no obliga a redeploy ni reinicio.
 
 ```bash
 npm ci
@@ -61,15 +61,15 @@ Function contiene trece archivos runtime Python/host/requirements fijados, remot
 
 ## Secuencia de migración y comprobación
 
-Cloud Shell guiado: comprobar recursos/sync actual sin imprimir secretos; subir ZIPs y verificar hashes. Desplegar Function sin alterar ONEDRIVE_* ni horarios. Esperar una ejecución habilitada y comprobar libraries.json generado con cinco IDs. No desplegar Web App nueva si índice falta. Después desplegar Web App, comprobar /api/client-config desde Managed Identity, Google, cinco bibliotecas, recarga, logout/reingreso y denegación anónima; comprobar UUID real no autorizado o dejar esa prueba pendiente explícita (tests offline sí la cubren). Entonces eliminar ORIGAMI_LIBRARIES y recargar por reinicio.
+Migración ya realizada por Cloud Shell guiado: Function primero, índice automático correcto y después Web App. Google, las cinco bibliotecas originales, recarga, logout/reingreso y denegación anónima se comprobaron en runtime; después se eliminó ORIGAMI_LIBRARIES y se repitió health/config/fotos. La sexta biblioteca fb demuestra propagación sin otra lista. Cuenta real no autorizada permanece pendiente si no hay una cuenta disponible; los tests offline de UUID no sustituyen esa prueba real. En futuros deployments verificar hashes y recursos y conservar ONEDRIVE_* y horarios; no redesplegar por repetir estos pasos históricos.
 
 Mantener ZIP cloud anterior de 28nov y Function HEIC de16nov como rollback. Ante fallo del índice no borrar state ni copias; conservar acceso actual y no cerrar Static Website. No provocar escrituras OneDrive para pruebas.
 
-## fx.rober.to y cierre público posterior
+## Producción temporal, cierre público y dominio futuro
 
-F1 no admite dominio personalizado. HTTPS directo en App Service necesita Basic o superior; certificado administrado gratuito no significa plan gratuito. Cotizar/aprobar alternativa antes de subir tier, no fallback pago automático. Para App Service directo: CNAME fx al hostname real, TXT asuid.fx con verification ID, TLS/certificado, callback exacto https://fx.rober.to/auth/callback y origen exacto; no modificar OAuth de es.ixe.au. Configurar todo antes de cerrar público.
+El propietario eligió usar la URL HTTPS de Azure como producción temporal y permite cerrar el acceso público anterior después de verificarla; el dominio no bloquea ese corte. F1 no admite dominio personalizado. HTTPS directo en App Service necesita Basic o superior; certificado administrado gratuito no significa plan gratuito. Cotizar/aprobar alternativa antes de subir tier, no fallback pago automático. Para App Service directo futuro: CNAME fx al hostname real, TXT asuid.fx con verification ID, TLS/certificado, callback exacto https://fx.rober.to/auth/callback y origen exacto; no modificar OAuth de es.ixe.au. Hasta entonces conservar origen/callback Azure actuales.
 
-Solo cuando la app unificada y dominio funcionen se desactiva Static Website y se comprueba el endpoint web.core.windows.net, las URLs Blob anónimas y dominios/proxies antiguos. No borrar $web, no mover fotos y no cambiar destino sincronizador. Las copias ya descargadas o cachés externas no se pueden retirar con ese cambio.
+Después de comprobar la app unificada en Azure se desactiva Static Website mediante Cloud Shell y se comprueba el endpoint web.core.windows.net, las URLs Blob anónimas y dominios/proxies antiguos. No borrar $web, no mover fotos ni cambiar destino sincronizador. Mantener Managed Identity/RBAC y acceso del host Function; no desactivar globalmente la red de Storage. Verificar sesión/fotos y sincronización después. Las copias ya descargadas o cachés externas no se pueden retirar con ese cambio; no afirmar privacidad completa mientras exista una vía pública que entregue fotos.
 
 ## Referencias
 
