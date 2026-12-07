@@ -111,6 +111,15 @@ function json(res, status, value) {
   res.end(body);
 }
 
+// Namespace classification only: authenticate BEFORE validating filenames,
+// methods, bodies, enabled libraries, or existence (even malformed filenames).
+function photoApiNamespace(raw) {
+  if (typeof raw !== 'string') return false;
+  let candidate = raw.split('?')[0];
+  try { candidate = decodeURIComponent(candidate); } catch (_) {}
+  return candidate === '/api/photos' || candidate.startsWith('/api/photos/');
+}
+
 function requestPath(raw) {
   if (typeof raw !== 'string' || raw.length > 4096 || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('#')) {
     throw new RequestError(400, 'invalid_path');
@@ -360,6 +369,12 @@ function createServer(options = {}) {
     try {
       const expectedHosts = cloud ? [runtime.hostname] : ['localhost:' + currentPort(), '127.0.0.1:' + currentPort()];
       if (headerCount(req, 'host') !== 1 || !expectedHosts.includes(req.headers.host)) throw new RequestError(403, 'host_denied');
+      let metadataSession;
+      if (photoApiNamespace(req.url)) {
+        metadataSession = await sessionFor(req);
+        if (!metadataSession) { clearSessionCookie(res); return json(res, 401, { authenticated: false }); }
+        if (!authorized(metadataSession.user.id)) return json(res, 403, { error: 'forbidden' });
+      }
       const pathname = requestPath(req.url);
       const mutation = req.method === 'POST' && (pathname === '/api/session' || pathname === '/api/logout');
       // A provider's top-level OAuth redirect may carry a foreign Referer.
@@ -433,6 +448,90 @@ function createServer(options = {}) {
         const session = await sessionFor(req);
         if (!session) { clearSessionCookie(res); return json(res, 401, { authenticated: false }); }
         return json(res, 200, await sessionJson(session));
+      }
+      if (pathname === '/api/photos' || pathname.startsWith('/api/photos/')) {
+        // There is deliberately no local-disk metadata implementation/fallback.
+        if (!cloud) throw new RequestError(404, 'not_found');
+        const match = /^\/api\/photos\/([a-z0-9][a-z0-9_-]{0,47})\/([a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))\/metadata$/.exec(pathname);
+        if (!match) throw new RequestError(404, 'not_found');
+        if (activePhotoRequests >= 12) throw new RequestError(503, 'metadata_capacity');
+        activePhotoRequests++;
+        const controller = new AbortController();
+        const cancelRead = () => controller.abort();
+        const timer = setTimeout(cancelRead, 5000);
+        timer.unref();
+        res.once('close', cancelRead);
+        const photoPath = 'photos/onedrive/' + match[1] + '/' + match[2];
+        let photoSource;
+        async function identity() {
+          const current = await sessionFor(req);
+          if (!current || current !== metadataSession) { clearSessionCookie(res); throw new RequestError(401, 'session_expired'); }
+          if (!authorized(current.user.id)) throw new RequestError(403, 'forbidden');
+        }
+        function live() {
+          if (controller.signal.aborted || res.destroyed) throw new RequestError(503, 'metadata_unavailable');
+        }
+        async function membership() {
+          live();
+          await identity();
+          live();
+          const selection = await librarySelection(controller.signal);
+          await identity();
+          live();
+          if (!selection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
+          if (!photoSource) photoSource = sourceFor(match[1]);
+          const manifest = await photoSource.manifest(controller.signal);
+          await identity();
+          live();
+          if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.images)) throw new RequestError(503, 'metadata_unavailable');
+          if (!manifest.images.includes(photoPath)) throw new RequestError(404, 'not_found');
+        }
+        let abortWait;
+        try {
+          const work = (async () => {
+            await membership();
+            live();
+            const record = await photoSource.openMetadata(photoPath, controller.signal);
+            live();
+            const data = record === null ? null : require('./photo-metadata.cjs').validatePhotoMetadata(record, photoPath);
+            await membership();
+            // The library may have been disabled while the final manifest was
+            // awaiting I/O, so check the index again after that operation too.
+            const finalSelection = await librarySelection(controller.signal);
+            live();
+            if (!finalSelection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
+            // identity is LAST, after every asynchronous catalogue/metadata read.
+            // Cache hits, pending results, and records with null fields also pass.
+            await identity();
+            live();
+            return { status: data === null ? 'pending' : 'ready', data };
+          })();
+          const aborted = new Promise((_, reject) => {
+            abortWait = () => reject(new RequestError(503, 'metadata_unavailable'));
+            controller.signal.addEventListener('abort', abortWait, { once: true });
+            if (controller.signal.aborted) abortWait();
+          });
+          const result = await Promise.race([work, aborted]);
+          // A final synchronous session/UUID check closes the Promise.race gap.
+          if (sessions.get(cookieId(req)) !== metadataSession || metadataSession.expiresAt <= Date.now()) {
+            clearSessionCookie(res); throw new RequestError(401, 'session_expired');
+          }
+          if (!authorized(metadataSession.user.id)) throw new RequestError(403, 'forbidden');
+          live();
+          return json(res, 200, result);
+        } catch (error) {
+          // Failure responses reveal no old record and still respect logout,
+          // expiry and UUID revocation while an upstream operation was pending.
+          await identity();
+          if (error instanceof RequestError) throw error;
+          throw new RequestError(503, 'metadata_unavailable');
+        } finally {
+          clearTimeout(timer);
+          res.removeListener('close', cancelRead);
+          if (abortWait) controller.signal.removeEventListener('abort', abortWait);
+          controller.abort();
+          activePhotoRequests--;
+        }
       }
       // Authorize the whole photo namespace before looking up a filename. No
       // unauthorized image/manifest bytes or existence information escape.

@@ -14,7 +14,7 @@ const ASSETS = [
   'gallery-layout.js', 'gallery-player.js', 'gallery-source.js',
   'shiftingtiles.less', 'less-2.5.1.min.js',
   'beta/server.cjs', 'beta/access.cjs', 'beta/cloud-config.cjs',
-  'beta/blob-source.cjs', 'beta/index.html', 'beta/auth-client.js',
+  'beta/blob-source.cjs', 'beta/photo-metadata.cjs', 'beta/index.html', 'beta/auth-client.js',
   'beta/auth.css', 'beta/vendor/supabase.js'
 ];
 const SHIPPED = [...ASSETS, 'package.json', 'package-lock.json'].sort();
@@ -178,7 +178,7 @@ function assertCiStructure(pkg, lock, sourceLock) {
 }
 
 for (const lockVersion of [3, 2]) {
-  test('packages exactly 19 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
+  test('packages exactly 20 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
     const f = fixture(t, lockVersion);
     const before = snapshot(f.rootDir);
     const sourceLock = json(path.join(f.rootDir, 'package-lock.json'));
@@ -449,7 +449,7 @@ test('CLI uses the tool location as root, packages a mock fixture and has no npm
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stderr, '');
-  assert.match(cli.stdout, /Cloud staging ready: .*\(19 files\)/);
+  assert.match(cli.stdout, /Cloud staging ready: .*\(20 files\)/);
   assert.deepEqual(tree(f.outputDir).files, SHIPPED);
   assert.deepEqual(snapshot(f.rootDir), before);
   assert.equal(fs.existsSync(path.join(f.outputDir, 'node_modules')), false);

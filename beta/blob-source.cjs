@@ -11,6 +11,10 @@ const LIBRARY_ID = /^[a-z0-9][a-z0-9_-]{0,47}$(?![\s\S])/;
 const INDEX_NAME = 'photos/onedrive/libraries.json';
 const INDEX_MAX_BYTES = 4096;
 const ACCOUNT_NAME = /^[a-z0-9]{3,24}$(?![\s\S])/;
+const METADATA_TTL_MS = 30000;
+const METADATA_NEGATIVE_TTL_MS = 5000;
+const METADATA_CACHE_SIZE = 64;
+const METADATA_TIMEOUT_MS = 5000;
 const CONTENT_TYPES = Object.freeze({
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
   gif: 'image/gif', avif: 'image/avif'
@@ -50,10 +54,50 @@ function validPhotoName(name, photoName) {
   return typeof name === 'string' && photoName.test(name);
 }
 
+function discardResponse(response) {
+  const raw = response && response.readableStreamBody;
+  if (!(raw instanceof Readable)) return;
+  const absorb = () => {};
+  const cleanup = () => { raw.removeListener('error', absorb); raw.removeListener('close', cleanup); };
+  raw.on('error', absorb);
+  raw.once('close', cleanup);
+  // destroyed/closed may already be true with a private error still queued.
+  if (raw.closed) setImmediate(cleanup);
+  if (!raw.destroyed) raw.destroy();
+}
+
+// Bound waits even if an injected SDK ignores abort. A late download is owned
+// and destroyed; it cannot leak bytes, private errors, or repopulate caches.
+function abortable(work, signal, discard) {
+  if (!signal) return Promise.resolve(work);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      reject(unavailable());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    Promise.resolve(work).then(value => {
+      if (settled) { if (discard) discard(value); return; }
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    }, error => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+  });
+}
+
 // Own the upstream stream until close, including client cancellation. Upstream
 // errors stay private; only our sanitized errors reach consumers. No full-photo
 // buffering, SDK stream retries, or content-type trust is involved.
-function boundedStream(raw, expectedBytes, maxBytes, signal) {
+function boundedStream(raw, expectedBytes, maxBytes, signal, sanitize = sanitized) {
   if (!(raw instanceof Readable)) throw unavailable();
 
   let received = 0;
@@ -62,7 +106,7 @@ function boundedStream(raw, expectedBytes, maxBytes, signal) {
     raw.removeListener('error', onRawError);
     raw.removeListener('close', onRawClose);
   };
-  const onRawError = (error) => output.destroy(sanitized(error));
+  const onRawError = (error) => output.destroy(sanitize(error));
   const onRawClose = () => {
     if (!raw.readableEnded && !output.destroyed) output.destroy(unavailable());
     removeRawListeners();
@@ -96,7 +140,7 @@ function boundedStream(raw, expectedBytes, maxBytes, signal) {
       if (!raw.destroyed) raw.destroy();
       // Keep the private-error handler until upstream close. raw.closed can be
       // true BEFORE a queued error/close fires, so it is not a cleanup signal.
-      callback(error ? sanitized(error) : null);
+      callback(error ? sanitize(error) : null);
     }
   });
   // An abort can occur before the caller attaches its own error handler.
@@ -157,18 +201,18 @@ function managedContainer(accountName, containerClient) {
   }
 }
 
-async function readBlob(containerClient, name, maxBytes, signal) {
+async function readBlob(containerClient, name, maxBytes, signal, sanitize = sanitized) {
   checkAbort(signal);
   const blob = containerClient.getBlobClient(name);
-  const properties = await blob.getProperties({ abortSignal: signal });
+  const properties = await abortable(blob.getProperties({ abortSignal: signal }), signal);
   checkAbort(signal);
   const length = properties && properties.contentLength;
   const etag = properties && properties.etag;
   if (!Number.isSafeInteger(length) || length <= 0 || length > maxBytes || typeof etag !== 'string' || !etag) throw unavailable();
-  const response = await blob.download(0, undefined, {
+  const response = await abortable(blob.download(0, undefined, {
     abortSignal: signal, conditions: { ifMatch: etag }, maxRetryRequests: 0
-  });
-  const stream = boundedStream(response && response.readableStreamBody, length, maxBytes, signal);
+  }), signal, discardResponse);
+  const stream = boundedStream(response && response.readableStreamBody, length, maxBytes, signal, sanitize);
   return { stream, contentLength: length };
 }
 
@@ -213,17 +257,20 @@ function createLibraryIndexSource({ accountName, containerClient, now = Date.now
   return { index };
 }
 
-function createBlobSource({ accountName, libraryId = 'spotify', containerClient } = {}) {
+function createBlobSource({ accountName, libraryId = 'spotify', containerClient, now = () => Date.now() } = {}) {
   if (typeof libraryId !== 'string' || !LIBRARY_ID.test(libraryId)) throw unavailable();
   containerClient = managedContainer(accountName, containerClient);
   const manifestName = 'photos/onedrive/' + libraryId + '/gallery.json';
   const photoName = new RegExp('^photos/onedrive/' + libraryId + '/[a-f0-9]{64}\\.(jpg|jpeg|png|webp|gif|avif)$(?![\\s\\S])');
   let cache = null;
   let refreshEpoch = 0;
+  let activeMetadata = 0;
+  const metadataCache = new Map();
+  const metadataRefreshes = new Map();
 
   async function manifest(signal) {
     checkAbort(signal);
-    if (cache && Date.now() < cache.expiresAt) {
+    if (cache && now() < cache.expiresAt) {
       return { version: 1, images: [...cache.value.images] };
     }
     // Expired data is discarded BEFORE I/O; failures never serve stale data.
@@ -236,7 +283,7 @@ function createBlobSource({ accountName, libraryId = 'spotify', containerClient 
       checkAbort(signal);
       const value = validatedManifest(JSON.parse(Buffer.concat(chunks).toString('utf8')), photoName);
       // An older concurrent refresh cannot overwrite a newer failure/success.
-      if (epoch === refreshEpoch) cache = { value, expiresAt: Date.now() + CACHE_TTL_MS };
+      if (epoch === refreshEpoch) cache = { value, expiresAt: now() + CACHE_TTL_MS };
       return { version: 1, images: [...value.images] };
     } catch (error) {
       if (epoch === refreshEpoch) cache = null;
@@ -258,7 +305,76 @@ function createBlobSource({ accountName, libraryId = 'spotify', containerClient 
     }
   }
 
-  return { manifest, openPhoto };
+  // Input is a CURRENT PHOTO path, never a JSON path or a free Blob name.
+  // null denotes only an exact Azure BlobNotFound for this derived sidecar.
+  async function openMetadata(blobName, signal) {
+    checkAbort(signal);
+    if (!validPhotoName(blobName, photoName) || activeMetadata >= 12) throw unavailable();
+    activeMetadata++;
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(onAbort, METADATA_TIMEOUT_MS);
+    timer.unref();
+    let state, epoch, stream;
+    try {
+      const current = await manifest(controller.signal);
+      checkAbort(controller.signal);
+      if (!current.images.includes(blobName)) throw unavailable();
+      // Even cached positive/negative records require current membership.
+      const hit = metadataCache.get(blobName);
+      if (hit && now() < hit.expiresAt) {
+        metadataCache.delete(blobName);
+        metadataCache.set(blobName, hit);
+        checkAbort(signal);
+        return hit.value;
+      }
+      metadataCache.delete(blobName);
+      state = metadataRefreshes.get(blobName);
+      if (!state) { state = { epoch: 0, active: 0 }; metadataRefreshes.set(blobName, state); }
+      epoch = ++state.epoch;
+      state.active++;
+      const { METADATA_MAX_BYTES, parsePhotoMetadata } = require('./photo-metadata.cjs');
+      const metadataName = blobName.slice(0, blobName.lastIndexOf('/') + 1) + 'metadata/' + blobName.slice(blobName.lastIndexOf('/') + 1) + '.json';
+      let value;
+      try {
+        // Do not reuse the broader legacy photo 404 mapping. ContainerNotFound,
+        // ResourceNotFound and stream failures mean unavailable, never pending.
+        const opened = await readBlob(containerClient, metadataName, METADATA_MAX_BYTES, controller.signal, unavailable);
+        stream = opened.stream;
+        const chunks = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        checkAbort(controller.signal);
+        value = parsePhotoMetadata(Buffer.concat(chunks), blobName);
+      } catch (error) {
+        checkAbort(controller.signal);
+        if (error && error.statusCode === 404 && error.code === 'BlobNotFound') value = null;
+        else throw unavailable();
+      }
+      const latest = await manifest(controller.signal);
+      checkAbort(controller.signal);
+      checkAbort(signal);
+      if (!latest.images.includes(blobName)) throw unavailable();
+      if (epoch === state.epoch) {
+        for (const [key, entry] of metadataCache) if (now() >= entry.expiresAt) metadataCache.delete(key);
+        while (metadataCache.size >= METADATA_CACHE_SIZE) metadataCache.delete(metadataCache.keys().next().value);
+        metadataCache.set(blobName, { value, expiresAt: now() + (value === null ? METADATA_NEGATIVE_TTL_MS : METADATA_TTL_MS) });
+      }
+      return value;
+    } catch (_) {
+      if (!state || epoch === state.epoch) metadataCache.delete(blobName);
+      throw unavailable();
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      controller.abort();
+      if (stream && !stream.destroyed) stream.destroy();
+      if (state && --state.active === 0) metadataRefreshes.delete(blobName);
+      activeMetadata--;
+    }
+  }
+
+  return { manifest, openPhoto, openMetadata };
 }
 
 module.exports = { createBlobSource, createLibraryIndexSource, validatedLibraryIndex, BlobSourceError };

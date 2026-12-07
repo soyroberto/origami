@@ -1,0 +1,22 @@
+{
+  "base": {
+    "version": 1,
+    "photoPath": "photos/onedrive/mx2026/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
+    "capture": {"value": "2026-07-18T15:42:08", "precision": "second", "utcOffsetMinutes": null, "source": "exif"},
+    "location": {"latitude": 0, "longitude": 0, "source": "exif"},
+    "place": null,
+    "extractedAt": "2026-12-07T00:00:00Z"
+  },
+  "cases": [
+    {"name": "local unknown timezone and GPS zero", "valid": true, "patch": {}},
+    {"name": "capture nine fraction digits and technical UTC offset", "valid": true, "patch": {"capture.value": "2026-07-18T15:42:08.123456789", "capture.utcOffsetMinutes": -360, "extractedAt": "2026-12-07T00:00:00.123456789+00:00"}},
+    {"name": "date only", "valid": true, "patch": {"capture.value": "2026-07-18", "capture.precision": "date"}},
+    {"name": "processed with no data", "valid": true, "patch": {"capture": null, "location": null}},
+    {"name": "invalid calendar", "valid": false, "patch": {"capture.value": "2026-02-29T15:42:08"}},
+    {"name": "GPS true is not a number", "valid": false, "patch": {"location.latitude": true}},
+    {"name": "latitude out of bounds", "valid": false, "patch": {"location.latitude": 91}},
+    {"name": "date only cannot have a UTC offset", "valid": false, "patch": {"capture.value": "2026-07-18", "capture.precision": "date", "capture.utcOffsetMinutes": 0}},
+    {"name": "technical unknown UTC is invalid", "valid": false, "patch": {"extractedAt": "2026-12-07T00:00:00-00:00"}},
+    {"name": "no geocoded place in initial v1", "valid": false, "patch": {"place": {"label": "invented"}}}
+  ]
+}

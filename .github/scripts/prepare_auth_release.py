@@ -19,6 +19,7 @@ FUNCTION_FILES = (
     'function_app.py', 'config.py', 'auth.py', 'storage.py', 'graph.py', 'sync.py',
     'batch_storage.py', 'paged_graph.py', 'library_sync.py', 'resumable.py',
     'image_conversion.py', 'host.json', 'requirements.txt',
+    'photo_metadata.py', 'metadata_storage.py', 'metadata_sync.py',
 )
 
 

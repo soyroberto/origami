@@ -104,6 +104,16 @@ class LibraryStore:
             raise PublisherError("cross_library_upload")
         return self.base.upload_original(path, *args, **kwargs)
 
+    def load_photo_metadata(self, path):
+        if not isinstance(path, str) or not path.startswith(self.prefix):
+            raise PublisherError("cross_library_metadata")
+        return self.base.load_photo_metadata(path)
+
+    def publish_photo_metadata(self, path, record):
+        if not isinstance(path, str) or not path.startswith(self.prefix):
+            raise PublisherError("cross_library_metadata")
+        return self.base.publish_photo_metadata(path, record)
+
     def publish(self, data):
         if (not isinstance(data, dict) or not isinstance(data.get("images"), list) or
                 any(not isinstance(path, str) or not path.startswith(self.prefix)

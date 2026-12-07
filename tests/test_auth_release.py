@@ -27,7 +27,9 @@ class AuthReleaseTests(unittest.TestCase):
                 release.write_zip(root / 'a.zip', {})
 
     def test_function_inventory_excludes_settings_admin_tests_and_photos(self):
-        self.assertEqual(len(release.FUNCTION_FILES), 13)
+        self.assertEqual(len(release.FUNCTION_FILES), 16)
+        self.assertTrue({'photo_metadata.py', 'metadata_storage.py', 'metadata_sync.py'}
+                        <= set(release.FUNCTION_FILES))
         self.assertNotIn('admin.py', release.FUNCTION_FILES)
         for name in release.FUNCTION_FILES:
             self.assertNotIn('settings', name)

@@ -561,12 +561,16 @@ def run_resumable(store, config, start_new=True, deadline=None, graph_factory=Pa
     records = []
     state = None
     progressive = bool(getattr(config, "progressive", False))
+    metadata_enabled = getattr(config, "metadata_enabled", False) is True
+    metadata_written, metadata_errors = 0, 0
     publishing = False
     published_any = False
     publish_prefix = None
     result = {"status": "failed"}
 
     def summary(value):
+        if metadata_enabled:
+            value = dict(value, metadata_written=metadata_written, metadata_errors=metadata_errors)
         if not progressive or job is None:
             return value
         reasons = dict(job["skipped"])
@@ -832,6 +836,8 @@ def run_resumable(store, config, start_new=True, deadline=None, graph_factory=Pa
                     check()
                     rec = copy.deepcopy(intent_rec)
                     info = inventory.get(rec["path"])
+                    metadata_record = None
+                    metadata_attempted = False
                     known = published_proof.get(rec["path"])
                     if info is not None and known and known["version"] == rec["version"]:
                         if rec["bytes"] is None:
@@ -857,6 +863,16 @@ def run_resumable(store, config, start_new=True, deadline=None, graph_factory=Pa
                             graph.expected_parent = row.get("parent_id", root["id"])
                             content = graph.download(row, row["ext"])
                             _require(isinstance(content, bytes) and len(content) == row["size"], "download_item_changed")
+                            if metadata_enabled:
+                                # Read original EXIF before HEIC conversion clears it.
+                                metadata_attempted = True
+                                try:
+                                    from metadata_sync import prepare_photo_metadata
+                                    metadata_record = prepare_photo_metadata(store, graph, row, rec["path"], content)
+                                except Exception as error:
+                                    if isinstance(error, PublisherError) and str(error) in _DEFER | {"lease_lost"}:
+                                        raise
+                                    metadata_errors += 1
                             content = web_content(content, row["ext"])
                         except PublisherError as exc:
                             if (not getattr(config, "skip_invalid", False) or
@@ -877,6 +893,21 @@ def run_resumable(store, config, start_new=True, deadline=None, graph_factory=Pa
                         else:
                             store.upload_original(rec["path"], content, TYPES[public_extension(row["ext"])], rec["sha256"])
                             inventory[rec["path"]] = {"bytes": len(content), "sha256": rec["sha256"]}
+                    if metadata_enabled:
+                        try:
+                            if not metadata_attempted:
+                                # Backfill a verified existing image without conversion/upload.
+                                graph.expected_parent = row.get("parent_id", root["id"])
+                                from metadata_sync import prepare_photo_metadata
+                                metadata_record = prepare_photo_metadata(store, graph, row, rec["path"])
+                            if metadata_record is not None:
+                                if store.publish_photo_metadata(rec["path"], metadata_record):
+                                    metadata_written += 1
+                        except Exception as error:
+                            if isinstance(error, PublisherError) and str(error) in _DEFER | {"lease_lost"}:
+                                raise
+                            # Retry on the next reconciliation, never label an error as absent.
+                            metadata_errors += 1
                     pending.append(rec)
                     position = next_position
                     cursor = next_position

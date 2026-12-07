@@ -27,6 +27,8 @@ class GraphClient:
         self.session.trust_env = False
         self.download_session.trust_env = False
         self.sleep = sleep
+        # Narrow ephemeral projection: no names, IDs or preauthenticated URLs.
+        self.last_photo_metadata = None
 
     def close(self):
         self.session.close()
@@ -184,7 +186,31 @@ class GraphClient:
         # Any page error raises: no incomplete library snapshot is returned.
         return result, skipped
 
+    @staticmethod
+    def _photo_facets(item):
+        photo = item.get("photo")
+        location = item.get("location")
+        return {
+            "photo": {"takenDateTime": photo.get("takenDateTime")} if isinstance(photo, dict) else {},
+            "location": {key: location.get(key) for key in ("latitude", "longitude")}
+                        if isinstance(location, dict) else {},
+        }
+
+    def photo_facets(self, scanned):
+        """Read-only metadata shortcut for a scanned version; parent checks stay active."""
+        self.last_photo_metadata = None
+        before = self.item(scanned["id"])
+        for entry in (before, self.item(scanned["id"])):
+            if (entry.get("id") != scanned["id"] or
+                    content_version(entry) != content_version(scanned)):
+                raise PublisherError("metadata_source_changed")
+            if ("remoteItem" in entry or "folder" in entry or
+                    not isinstance(entry.get("file"), dict) or entry.get("size") != scanned["size"]):
+                raise PublisherError("metadata_source_changed")
+        return self._photo_facets(before)
+
     def download(self, scanned, ext):
+        self.last_photo_metadata = None
         before = self.item(scanned["id"])
         if before.get("id") != scanned["id"] or content_version(before) != content_version(scanned):
             raise PublisherError("download_race_before")
@@ -215,6 +241,7 @@ class GraphClient:
             raise PublisherError("download_race_after")
         if not raster_signature(content, ext):
             raise PublisherError("invalid_raster_signature")
+        self.last_photo_metadata = self._photo_facets(after)
         return content
 
 

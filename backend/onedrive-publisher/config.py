@@ -112,6 +112,9 @@ class Config:
     retain_initial: bool = False
     progressive: bool = False
     skip_invalid: bool = False
+    # Operator enables this only after verifying Static Website/anonymous closure.
+    # Deploying the code alone must never start publishing personal GPS data.
+    metadata_enabled: bool = False
 
     @classmethod
     def from_env(cls):
@@ -130,7 +133,9 @@ class Config:
                    progressive=boolean(os.getenv("ONEDRIVE_PROGRESSIVE_PUBLISH", "false"),
                                        "ONEDRIVE_PROGRESSIVE_PUBLISH"),
                    skip_invalid=boolean(os.getenv("ONEDRIVE_SKIP_INVALID", "false"),
-                                        "ONEDRIVE_SKIP_INVALID"))
+                                        "ONEDRIVE_SKIP_INVALID"),
+                   metadata_enabled=boolean(os.getenv("ONEDRIVE_METADATA_ENABLED", "false"),
+                                            "ONEDRIVE_METADATA_ENABLED"))
 
 
 def encoded_path(path):

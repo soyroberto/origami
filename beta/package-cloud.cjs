@@ -20,6 +20,7 @@ const RUNTIME_FILES = Object.freeze([
   'beta/access.cjs',
   'beta/cloud-config.cjs',
   'beta/blob-source.cjs',
+  'beta/photo-metadata.cjs',
   'beta/index.html',
   'beta/auth-client.js',
   'beta/auth.css',

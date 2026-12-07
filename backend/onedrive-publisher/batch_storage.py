@@ -13,6 +13,7 @@ from azure.storage.blob import ContentSettings
 
 from config import LIBRARY_ID, MANAGED_PATH, TYPES, PublisherError
 from storage import BlobStore
+from metadata_storage import PhotoMetadataStore
 
 CONTROL_BLOB = "publisher-work.json"
 LIBRARY_INDEX_BLOB = "photos/onedrive/libraries.json"
@@ -70,7 +71,11 @@ def _json_value(raw, code):
         raise PublisherError(code) from None
 
 
-class BatchStore(BlobStore):
+class BatchStore(PhotoMetadataStore, BlobStore):
+    def __init__(self, config, *args, **kwargs):
+        self.metadata_enabled = bool(config.enabled and getattr(config, "metadata_enabled", False))
+        super().__init__(config, *args, **kwargs)
+
     def _check_lease(self):
         # Inventory checks this without issuing one renewal per photo.
         if self.lease is None or self.lost.is_set():
