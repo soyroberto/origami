@@ -36,6 +36,8 @@ const BETA_ASSETS = Object.freeze({
   '/auth/callback': 'index.html',
   '/auth-client.js': 'auth-client.js',
   '/auth.css': 'auth.css',
+  '/photo-viewer.js': 'photo-viewer.js',
+  '/photo-viewer.css': 'photo-viewer.css',
   '/vendor/supabase.js': 'vendor/supabase.js'
 });
 
@@ -452,12 +454,13 @@ function createServer(options = {}) {
       if (pathname === '/api/photos' || pathname.startsWith('/api/photos/')) {
         // There is deliberately no local-disk metadata implementation/fallback.
         if (!cloud) throw new RequestError(404, 'not_found');
-        const match = /^\/api\/photos\/([a-z0-9][a-z0-9_-]{0,47})\/([a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))\/metadata$/.exec(pathname);
+        const match = /^\/api\/photos\/([a-z0-9][a-z0-9_-]{0,47})\/([a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))\/(metadata|place)$/.exec(pathname);
         if (!match) throw new RequestError(404, 'not_found');
         if (activePhotoRequests >= 12) throw new RequestError(503, 'metadata_capacity');
         activePhotoRequests++;
         const controller = new AbortController();
         const cancelRead = () => controller.abort();
+        const deadline = Date.now() + 5000;
         const timer = setTimeout(cancelRead, 5000);
         timer.unref();
         res.once('close', cancelRead);
@@ -469,6 +472,8 @@ function createServer(options = {}) {
           if (!authorized(current.user.id)) throw new RequestError(403, 'forbidden');
         }
         function live() {
+          // A synchronous first catalogue build can postpone the abort timer.
+          if (Date.now() >= deadline) controller.abort();
           if (controller.signal.aborted || res.destroyed) throw new RequestError(503, 'metadata_unavailable');
         }
         async function membership() {
@@ -494,6 +499,17 @@ function createServer(options = {}) {
             const record = await photoSource.openMetadata(photoPath, controller.signal);
             live();
             const data = record === null ? null : require('./photo-metadata.cjs').validatePhotoMetadata(record, photoPath);
+            let result = { status: data === null ? 'pending' : 'ready', data };
+            if (match[3] === 'place' && data !== null) {
+              if (data.location === null) result = { status: 'no-location', data: null };
+              else {
+                // No request coordinates, third-party APIs or metadata writes.
+                // The fixed offline catalogue resolves only this authorized photo.
+                const resolvePlace = options.resolvePlace || require('./place-resolver.cjs').resolvePlace;
+                const place = resolvePlace(data.location.latitude, data.location.longitude);
+                result = { status: place === null ? 'unavailable' : 'ready', data: place };
+              }
+            }
             await membership();
             // The library may have been disabled while the final manifest was
             // awaiting I/O, so check the index again after that operation too.
@@ -504,7 +520,7 @@ function createServer(options = {}) {
             // Cache hits, pending results, and records with null fields also pass.
             await identity();
             live();
-            return { status: data === null ? 'pending' : 'ready', data };
+            return result;
           })();
           const aborted = new Promise((_, reject) => {
             abortWait = () => reject(new RequestError(503, 'metadata_unavailable'));

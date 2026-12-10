@@ -1,0 +1,23 @@
+GeoNames geographic data — CC BY 4.0
+
+Copyright: GeoNames and its contributors.
+Source and field documentation: https://download.geonames.org/export/dump/readme.txt
+Source cities: https://download.geonames.org/export/dump/cities500.zip
+Source administrative names: https://download.geonames.org/export/dump/admin1CodesASCII.txt
+Attribution: https://www.geonames.org/
+License: https://creativecommons.org/licenses/by/4.0/
+License legal text: https://creativecommons.org/licenses/by/4.0/legalcode.en
+
+Origami modification: keep only ID, WGS84 latitude/longitude, populated-place
+name, country code and first-level administrative name; normalize whitespace,
+sort by ID and compress JSON deterministically. Source SHA-256 values are
+embedded in the catalogue. The generator is .github/scripts/prepare_places.py.
+
+The catalogue identifies the nearest populated place within 100 km. It does
+not determine the containing administrative boundary, street or exact address.
+All displayed labels are approximate and credited to GeoNames. Photo GPS
+coordinates are resolved inside the application server and are not sent to
+GeoNames or any other geocoding provider. No automatic data-update job exists.
+
+The source data is provided as is, without warranty of accuracy, timeliness
+or completeness. Keep this attribution notice with redistributed data.

@@ -97,7 +97,9 @@
     var defaultLibrary = 'spotify', libraryId = 'spotify';
     var libraryStorageKey = 'origami-beta-oauth-library';
     var mounted = false;
+    var photoViewer = null;
     function lockGallery() {
+      if (photoViewer) { photoViewer.destroy(); photoViewer = null; }
       galleryElement.hidden = true;
       controls.hidden = true;
       panel.hidden = false;
@@ -165,6 +167,10 @@
             dynamicRows: {enabled: true, probability: 0.25, minTransitionsBetweenChanges: 3, minTileWidth: 160, minTileHeight: 100}
           });
           mounted = true;
+          if (win.OrigamiPhotoViewer && typeof win.OrigamiPhotoViewer.attach === 'function') {
+            photoViewer = win.OrigamiPhotoViewer.attach({window: win, gallery: galleryElement,
+              onUnauthorized: function () { lockGallery(); flow.sync(); }});
+          }
         }
       }
     }
@@ -181,7 +187,7 @@
       if (config.mode === 'app-service') {
         updateLibraries(config.libraries, config.library);
         var note = doc.getElementById('access-note');
-        if (note) note.textContent = 'Catálogo completo de las bibliotecas autorizadas. El sitio público anterior y la sincronización siguen sin cambios.';
+        if (note) note.textContent = 'Catálogo privado de las bibliotecas autorizadas. Pulsa una foto para verla completa con su fecha y ubicación disponibles.';
       }
       var callbackLibrary = defaultLibrary;
       if (win.location.pathname === '/auth/callback') {

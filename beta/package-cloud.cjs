@@ -21,9 +21,14 @@ const RUNTIME_FILES = Object.freeze([
   'beta/cloud-config.cjs',
   'beta/blob-source.cjs',
   'beta/photo-metadata.cjs',
+  'beta/place-resolver.cjs',
+  'beta/data/geonames-cities500.json.gz',
+  'beta/data/GEONAMES-LICENSE.txt',
   'beta/index.html',
   'beta/auth-client.js',
   'beta/auth.css',
+  'beta/photo-viewer.js',
+  'beta/photo-viewer.css',
   'beta/vendor/supabase.js'
 ]);
 const RUNTIME_DEPENDENCIES = Object.freeze({
@@ -209,6 +214,7 @@ function packageCloud({ rootDir = path.join(__dirname, '..'), outputDir } = {}) 
   directoryChain(output);
   fs.mkdirSync(path.join(output, 'beta'), { mode: 0o700 });
   fs.mkdirSync(path.join(output, 'beta', 'vendor'), { mode: 0o700 });
+  fs.mkdirSync(path.join(output, 'beta', 'data'), { mode: 0o700 });
   for (const { relative, bytes } of files) safeWrite(output, relative, bytes);
   return { outputDir: output, files: files.map(({ relative }) => relative) };
 }

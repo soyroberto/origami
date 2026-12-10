@@ -15,7 +15,8 @@ const ASSETS = [
   'shiftingtiles.less', 'less-2.5.1.min.js',
   'beta/server.cjs', 'beta/access.cjs', 'beta/cloud-config.cjs',
   'beta/blob-source.cjs', 'beta/photo-metadata.cjs', 'beta/index.html', 'beta/auth-client.js',
-  'beta/auth.css', 'beta/vendor/supabase.js'
+  'beta/auth.css', 'beta/vendor/supabase.js', 'beta/photo-viewer.js', 'beta/photo-viewer.css',
+  'beta/place-resolver.cjs', 'beta/data/geonames-cities500.json.gz', 'beta/data/GEONAMES-LICENSE.txt'
 ];
 const SHIPPED = [...ASSETS, 'package.json', 'package-lock.json'].sort();
 const DEPS = {
@@ -178,14 +179,14 @@ function assertCiStructure(pkg, lock, sourceLock) {
 }
 
 for (const lockVersion of [3, 2]) {
-  test('packages exactly 20 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
+  test('packages exactly 25 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
     const f = fixture(t, lockVersion);
     const before = snapshot(f.rootDir);
     const sourceLock = json(path.join(f.rootDir, 'package-lock.json'));
     const result = packageCloud(f);
     assert.equal(result.outputDir, f.outputDir);
     assert.deepEqual([...result.files].sort(), SHIPPED);
-    assert.deepEqual(tree(f.outputDir), { files: SHIPPED, directories: ['beta', 'beta/vendor'] });
+    assert.deepEqual(tree(f.outputDir), { files: SHIPPED, directories: ['beta', 'beta/data', 'beta/vendor'] });
     for (const name of ASSETS) {
       assert.deepEqual(fs.readFileSync(path.join(f.outputDir, name)), fs.readFileSync(path.join(f.rootDir, name)), name);
     }
@@ -280,7 +281,7 @@ for (const relative of SHIPPED) {
   });
 }
 
-for (const relative of ['beta', 'beta/vendor']) {
+for (const relative of ['beta', 'beta/vendor', 'beta/data']) {
   test('rejects a symlink in a source directory component: ' + relative, (t) => {
     const f = fixture(t);
     const target = path.join(f.rootDir, relative);
@@ -449,7 +450,7 @@ test('CLI uses the tool location as root, packages a mock fixture and has no npm
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stderr, '');
-  assert.match(cli.stdout, /Cloud staging ready: .*\(20 files\)/);
+  assert.match(cli.stdout, /Cloud staging ready: .*\(25 files\)/);
   assert.deepEqual(tree(f.outputDir).files, SHIPPED);
   assert.deepEqual(snapshot(f.rootDir), before);
   assert.equal(fs.existsSync(path.join(f.outputDir, 'node_modules')), false);

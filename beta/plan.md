@@ -68,3 +68,21 @@ Pruebas finales offline:1110 Python +3subtests (dos warnings MSAL preexistentes)
 El usuario autoriza guardar la implementación coherente de metadatos en un commit local de beta y generar los dos ZIP nuevos para subirlos a Cloud Shell. Esta autorización actual sustituye el límite previo de no commit para esta implementación; no incluye push, merge/promoción a main, despliegue, activación de variables ni cierre de Static Website. Conservar main y refs remotas en a55a7e4, dependencias y módulos visuales sin cambios.
 
 Usar .github/scripts/prepare_auth_release.py sobre el commit y árbol limpio. Entregar Function (16 archivos), Web App (20 archivos), sus SHA-256 y release.json, sin fotos, JSON personales, settings ni credenciales. Generar una segunda copia y comparar hashes para comprobar reproducibilidad. Las pruebas cloud y la activación siguen pendientes del despliegue guiado por el usuario; los paquetes no activan ONEDRIVE_METADATA_ENABLED por sí solos.
+
+## Visor y nombres de lugares aprobados — 10 diciembre 2026
+
+El usuario autoriza proceder con la pantalla de foto completa, conexión con la API ya verificada y conversión de GPS a nombres legibles. Se mantiene el desarrollo local existente y hosting Azure. No se cambia el mosaico, sus animaciones, la sincronización, bibliotecas ni el destino saauxfotos/$web. No se crea un nuevo commit, push, merge ni despliegue en esta fase.
+
+Implementación local: photo-viewer.js/CSS abre la ruta privada exacta cargada en Single/Duo; imagen completa sin recortes y fecha/lugar disponibles abajo a la derecha. Clic/toque y teclado, cierre y foco, cancelación y descarte de respuestas antiguas. El cliente lo crea al autorizar y lo destruye al bloquear/cerrar sesión. Las muestras locales no llaman al API cloud.
+
+Se añade /api/photos/<biblioteca>/<hash>.<ext>/place reutilizando la autorización, sidecar validado, pertenencia y revalidaciones existentes. El contrato metadata v1 y place:null siguen intactos. No admite GPS arbitrario del cliente ni escribe datos. GeoNames offline resuelve la localidad más cercana hasta 100 km con etiqueta «Cerca de…» y atribución CC BY 4.0. No se envían coordenadas a terceros ni se añade un proveedor de pago; sí se utiliza CPU/memoria de la Web App F1 actual. Catálogo determinista de 237763 localidades, 4356256 bytes gzip, caché LRU 256, sin actualización automática. El catálogo es público en origen pero el asset fijo del servidor no se publica por HTTP.
+
+El inventario Web App se amplía de 20 a 25 archivos. La Function queda en 16 archivos y no requiere un nuevo despliegue por estos cambios. El generador y las fuentes del catálogo quedan documentados; no se incluyen fotos, sidecars personales ni credenciales en el staging.
+
+Pruebas locales aprobadas: 480 Node, 1110 Python del sincronizador y 3 subtests, más 12 unittest de empaquetado/generación. Dos warnings MSAL preexistentes. Catálogo real: primera resolución de Melbourne en unos 814 ms en Node24/macOS; San Miguel de Allende también correcto y (0,0) sin localidad. No extrapolar este tiempo al App Service F1. Staging real validado de 25 archivos; gzip regenerado idéntico. Sin cambios en dependencias ni módulos visuales existentes.
+
+## Commit local del visor y paquete autorizados — 10 diciembre 2026
+
+El usuario autoriza preparar el commit local de beta y generar el ZIP nuevo con SHA-256. Esta autorización sustituye el límite anterior de no commit para el visor. No incluye push, merge a main ni despliegue. También pide subir el ZIP si existe acceso a Cloud Shell; la subida del archivo no autoriza ejecutar el despliegue ni cambiar settings.
+
+Guardar únicamente la implementación coherente del visor, resolución offline, catálogo público/licencia, integración y pruebas/documentación. Generar con prepare_auth_release.py desde el commit limpio; comparar una segunda compilación y verificar inventarios/hash. Entregar la Web App de 25 archivos. El generador produce también una Function idéntica al runtime anterior, que no debe volver a desplegarse por este cambio. Mantener main y refs remotas en a55a7e4, F1, variables, Storage, Managed Identity y sincronizador sin cambios.

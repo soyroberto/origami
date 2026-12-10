@@ -106,7 +106,12 @@ test('DOM boot gates gallery mounting and destroys every component on revocation
   win.eval(fs.readFileSync(path.join(root, 'jquery-1.8.3.js'), 'utf8'));
   win.OrigamiAuthBeta = {};
   let session = null, authorized = false, fail = false;
-  const counters = {attach: 0, mount: 0, sourceStop: 0, playbackDestroy: 0, layoutDestroy: 0};
+  const counters = {attach: 0, mount: 0, sourceStop: 0, playbackDestroy: 0, layoutDestroy: 0, viewerAttach: 0, viewerDestroy: 0};
+  win.OrigamiPhotoViewer = {attach(options) {
+    assert.equal(options.window, win); assert.equal(options.gallery.id, 'private-gallery');
+    counters.viewerAttach++;
+    return {destroy() {counters.viewerDestroy++;}};
+  }};
   win.supabase = {createClient: (_url, _key, options) => {
     assert.equal(options.auth.flowType, 'pkce');
     return {auth: {
@@ -149,14 +154,17 @@ test('DOM boot gates gallery mounting and destroys every component on revocation
   fail = false; authorized = true;
   await flow.sync(); await flow.sync();
   assert.equal(gallery.hidden, false); assert.equal(counters.mount, 1); assert.equal(counters.attach, 1);
+  assert.equal(counters.viewerAttach, 1);
   authorized = false;
   await flow.sync(); assert.equal(gallery.hidden, true); assert.equal(gallery.children.length, 0);
   assert.equal(counters.sourceStop, 1); assert.equal(counters.playbackDestroy, 1); assert.equal(counters.layoutDestroy, 1);
+  assert.equal(counters.viewerDestroy, 1);
   authorized = true;
   await flow.sync(); await flow.signOut();
   assert.equal(gallery.hidden, true); assert.equal(gallery.children.length, 0);
   assert.equal(counters.mount, 2); assert.equal(counters.sourceStop, 2);
   assert.equal(counters.playbackDestroy, 2); assert.equal(counters.layoutDestroy, 2);
+  assert.equal(counters.viewerAttach, 2); assert.equal(counters.viewerDestroy, 2);
 });
 
 
@@ -176,7 +184,7 @@ test('cloud DOM uses exact HTTPS OAuth callback and identifies the complete cata
   } : {authenticated: false}});
   t.after(() => {win.OrigamiAuthBeta.flow?.stop(); win.close();});
   await boot(win);
-  assert.match(win.document.getElementById('access-note').textContent, /Catálogo completo/);
+  assert.match(win.document.getElementById('access-note').textContent, /Catálogo privado/);
   assert.equal(win.document.getElementById('private-gallery').hidden, true);
   await win.OrigamiAuthBeta.flow.signIn('google');
   assert.equal(oauth[0].options.redirectTo, origin + '/auth/callback');

@@ -89,6 +89,7 @@ async function api(t, options = {}) {
     authorizedIds: () => state.allowed ? [ID] : []
   };
   const server = createServer({ runtime, port: 0, config: CONFIG, photoSource: source,
+    resolvePlace: options.resolvePlace,
     // Cloud-only production path; local test uses only an injected empty allowlist
     // reader is not needed because an anonymous metadata request ends at auth.
     libraryIndexSource: { async index(signal) {
@@ -604,4 +605,100 @@ test('API origin/host checks remain strict and metadata responses never issue re
   safeResponse(await f.request(route(photo()), { headers: { ...headers, Host: 'attacker.test', 'X-Forwarded-Host': HOST } }), 403);
   safeResponse(await f.request(route(photo()), { method: 'HEAD', headers }), 405);
   assert.equal(f.state.metadata, 0);
+});
+
+// Offline place enrichment shares the existing private metadata authorization.
+const placeRoute = name => route(name).replace(/metadata$/, 'place');
+const syntheticPlace = Object.freeze({label: 'Cerca de Localidad de prueba, Región de prueba, España',
+  locality: 'Localidad de prueba', region: 'Región de prueba', country: 'España', countryCode: 'ES',
+  approximate: true, distanceKm: 1, source: 'geonames-offline', attribution: 'GeoNames · CC BY 4.0',
+  attributionUrl: 'https://www.geonames.org/'});
+
+test('place API authenticates before existence and never resolves arbitrary request coordinates', async t => {
+  let calls = 0;
+  const a = await api(t, {resolvePlace(lat, lon) { calls++; assert.equal(lat, 0); assert.equal(lon, 0); return syntheticPlace; }});
+  safeResponse(await a.request(placeRoute(photo())), 401);
+  assert.equal(a.state.metadata, 0); assert.equal(calls, 0);
+  const headers = await a.login();
+  const response = await a.request(placeRoute(photo()) + '?latitude=90&longitude=180', {headers});
+  safeResponse(response, 200);
+  assert.deepEqual(response.data, {status: 'ready', data: syntheticPlace});
+  assert.equal(calls, 1);
+  const metadata = await a.request(route(photo()), {headers});
+  assert.equal(metadata.data.data.place, null, 'storage/API v1 metadata is not mutated by geocoding');
+  a.state.allowed = false;
+  safeResponse(await a.request(placeRoute(photo()), {headers}), 403);
+  assert.equal(calls, 1);
+});
+
+test('place API validates enabled library and manifest membership before resolving', async t => {
+  let calls = 0;
+  const a = await api(t, {resolvePlace() {calls++; return syntheticPlace;}});
+  const headers = await a.login();
+  safeResponse(await a.request(placeRoute(photo(2)), {headers}), 404);
+  safeResponse(await a.request(placeRoute(photo(1, 'foreign')), {headers}), 404);
+  assert.equal(calls, 0);
+  a.state.ids = [];
+  safeResponse(await a.request(placeRoute(photo()), {headers}), 404);
+  assert.equal(calls, 0);
+});
+
+test('place API distinguishes pending, no coordinates and a remote unresolvable location', async t => {
+  for (const mode of ['pending', 'no-location', 'unavailable']) {
+    let calls = 0;
+    const a = await api(t, {openMetadata(name) {
+      if (mode === 'pending') return null;
+      const value = record(name); if (mode === 'no-location') value.location = null;
+      return value;
+    }, resolvePlace() {calls++; return null;}});
+    const headers = await a.login();
+    const response = await a.request(placeRoute(photo()), {headers});
+    safeResponse(response, 200); assert.deepEqual(response.data, {status: mode, data: null});
+    assert.equal(calls, mode === 'unavailable' ? 1 : 0);
+  }
+});
+
+test('place API sanitizes resolver errors and rechecks UUID after resolution', async t => {
+  const a = await api(t, {resolvePlace() {throw new Error(SECRET);}});
+  const headers = await a.login();
+  safeResponse(await a.request(placeRoute(photo()), {headers}), 503);
+  const b = await api(t, {resolvePlace() {b.state.allowed = false; return syntheticPlace;}});
+  const other = await b.login();
+  safeResponse(await b.request(placeRoute(photo()), {headers: other}), 403);
+});
+
+test('private geographical catalogue and resolver are never public assets', async t => {
+  const a = await api(t);
+  const headers = await a.login();
+  for (const path of ['/place-resolver.cjs', '/data/geonames-cities500.json.gz', '/beta/data/geonames-cities500.json.gz']) {
+    safeResponse(await a.request(path, {headers}), 404);
+  }
+});
+
+test('place API refuses a result after synchronous catalogue work exceeded its 5s deadline', async t => {
+  const actualNow = Date.now;
+  let advanced = false;
+  const a = await api(t, {resolvePlace() { advanced = true; return syntheticPlace; }});
+  const headers = await a.login();
+  t.mock.method(Date, 'now', () => actualNow() + (advanced ? 5001 : 0));
+  const response = await a.request(placeRoute(photo()), {headers});
+  safeResponse(response, 503);
+  assert.equal(response.data.error, 'metadata_unavailable');
+});
+
+test('place API integrates the shipped offline catalogue without changing stored metadata', async t => {
+  const a = await api(t, {openMetadata(name) {
+    const value = record(name);
+    value.location = {latitude: -37.8136, longitude: 144.9631, source: 'exif'};
+    return value;
+  }});
+  const headers = await a.login();
+  const response = await a.request(placeRoute(photo()), {headers});
+  safeResponse(response, 200);
+  assert.equal(response.data.status, 'ready');
+  assert.equal(response.data.data.label, 'Cerca de Melbourne, Victoria, Australia');
+  assert.equal(response.data.data.approximate, true);
+  assert.equal(response.data.data.source, 'geonames-offline');
+  const metadata = await a.request(route(photo()), {headers});
+  assert.equal(metadata.data.data.place, null);
 });
