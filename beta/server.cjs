@@ -39,6 +39,22 @@ const BETA_ASSETS = Object.freeze({
   '/auth.css': 'auth.css',
   '/photo-viewer.js': 'photo-viewer.js',
   '/photo-viewer.css': 'photo-viewer.css',
+  '/origami-gallery.js': 'origami-gallery.js',
+  '/origami-gallery.css': 'origami-gallery.css',
+  '/photo-effects.js': 'photo-effects.js',
+  '/photo-effects.css': 'photo-effects.css',
+  '/effects/kenburns.js': 'effects/kenburns.js',
+  '/effects/kenburns.css': 'effects/kenburns.css',
+  '/effects/panels.js': 'effects/panels.js',
+  '/effects/panels.css': 'effects/panels.css',
+  '/effects/floating.js': 'effects/floating.js',
+  '/effects/floating.css': 'effects/floating.css',
+  '/effects/classic.js': 'effects/classic.js',
+  '/effects/classic.css': 'effects/classic.css',
+  '/effects/cube.js': 'effects/cube.js',
+  '/effects/cube.css': 'effects/cube.css',
+  '/effects/scrapbook.js': 'effects/scrapbook.js',
+  '/effects/scrapbook.css': 'effects/scrapbook.css',
   '/vendor/supabase.js': 'vendor/supabase.js'
 });
 

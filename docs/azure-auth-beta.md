@@ -22,7 +22,7 @@ Las rutas de fotos comprueban sesión, UUID e índice habilitado antes de Blob, 
 
 El selector utiliza ?library=<id>. Spotify es default solo si aparece; si no, la primera del índice. Un índice vacío no monta muestras locales. El cliente incorpora la lista de cada comprobación de sesión (cada30s); agregar una biblioteca actualiza el selector sin remonta de player/layout. Si la seleccionada fue retirada, se oculta y permite elegir otra; nunca se cambia silenciosamente a fotos distintas. Calcular hasta aproximadamente90s desde publicación del índice para un menú abierto, más latencia. Guardar ONEDRIVE_LIBRARIES no genera JSON instantáneamente: primero debe correr la Function.
 
-OAuth conserva el ID seleccionado en sessionStorage, nunca credenciales adicionales, y mantiene callback exacto /auth/callback. Los módulos visuales0.9.5 y settings de animación/layout no se modifican. La galería necesita ocho fotos distintas para arrancar; bibliotecas pequeñas/vacías no se rellenan con otras. HEIC sigue convertido a JPG por el sincronizador existente.
+OAuth conserva el ID seleccionado en sessionStorage, nunca credenciales adicionales, y mantiene callback exacto /auth/callback. El motor Mosaico0.9.5 y sus settings de animación/layout se conservan. Mosaico necesita ocho fotos distintas; los siete estilos opcionales necesitan una foto. Las bibliotecas pequeñas/vacías no se rellenan con otras. HEIC sigue convertido a JPG por el sincronizador existente. El selector guarda solo el ID de estilo en localStorage; consulta [ocho estilos](gallery-styles.md).
 
 ## Configuración técnica que sigue separada
 
@@ -57,7 +57,7 @@ npm run test:package
 python3 .github/scripts/prepare_auth_release.py --output /ruta/absoluta/nueva/fuera-del-repo
 ```
 
-Function contiene trece archivos runtime Python/host/requirements fijados, remote build en Azure; Web App contiene diecinueve archivos con SDK ya compilado, npm ci --omit=dev vía Oryx. El script no muta Git ni llama Azure. No sobreescribe releases. El empaquetador Web App individual beta/package-cloud.cjs sigue disponible.
+Function contiene dieciséis archivos runtime Python/host/requirements fijados, remote build en Azure; Web App contiene cuarenta y dos archivos con SDK ya compilado, npm ci --omit=dev vía Oryx. El script no muta Git ni llama Azure. No sobreescribe releases. El empaquetador Web App individual beta/package-cloud.cjs sigue disponible. Los estilos solo requieren desplegar Web App; no volver a desplegar Function.
 
 ## Secuencia de migración y comprobación
 

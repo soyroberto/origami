@@ -30,6 +30,22 @@ const RUNTIME_FILES = Object.freeze([
   'beta/auth.css',
   'beta/photo-viewer.js',
   'beta/photo-viewer.css',
+  'beta/origami-gallery.js',
+  'beta/origami-gallery.css',
+  'beta/photo-effects.js',
+  'beta/photo-effects.css',
+  'beta/effects/kenburns.js',
+  'beta/effects/kenburns.css',
+  'beta/effects/panels.js',
+  'beta/effects/panels.css',
+  'beta/effects/floating.js',
+  'beta/effects/floating.css',
+  'beta/effects/classic.js',
+  'beta/effects/classic.css',
+  'beta/effects/cube.js',
+  'beta/effects/cube.css',
+  'beta/effects/scrapbook.js',
+  'beta/effects/scrapbook.css',
   'beta/vendor/supabase.js'
 ]);
 const RUNTIME_DEPENDENCIES = Object.freeze({
@@ -216,6 +232,7 @@ function packageCloud({ rootDir = path.join(__dirname, '..'), outputDir } = {}) 
   fs.mkdirSync(path.join(output, 'beta'), { mode: 0o700 });
   fs.mkdirSync(path.join(output, 'beta', 'vendor'), { mode: 0o700 });
   fs.mkdirSync(path.join(output, 'beta', 'data'), { mode: 0o700 });
+  fs.mkdirSync(path.join(output, 'beta', 'effects'), { mode: 0o700 });
   for (const { relative, bytes } of files) safeWrite(output, relative, bytes);
   return { outputDir: output, files: files.map(({ relative }) => relative) };
 }

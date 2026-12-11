@@ -7,7 +7,7 @@
 }(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
   var serial = 0;
-  var TILE = '.single, .dual > div';
+  var TILE = '.single, .dual > div, .origami-photo, .effect-photo';
   var PRIVATE = /^\/?photos\/onedrive\/([a-z0-9][a-z0-9_-]{0,47})\/([a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif)|f[1-9][0-9]{0,3}\.(?:jpg|jpeg|png|webp|gif|avif))$(?![\s\S])/;
   var HASH = /^[a-f0-9]{64}\./;
   var MAX_BYTES = 16384, TIMEOUT_MS = 8000;
@@ -242,6 +242,7 @@
     function eligible(tile) {
       if (!tile || !gallery.contains(tile) || !tile.matches(TILE) || gallery.closest('[hidden]')) return null;
       if ($(tile).closest('.disappear', gallery).length || gallery.classList.contains('disappear')) return null;
+      if (gallery.classList.contains('origami-transitioning') || gallery.classList.contains('effect-transitioning') || tile.closest('.effect-outgoing')) return null;
       var $tile = $(tile), marker = $tile.data('st-image-request');
       if (marker === undefined || marker === null || marker !== $tile.data('st-image-loaded-request')) return null;
       var backgroundImage = tile.style.backgroundImage || win.getComputedStyle(tile).backgroundImage;

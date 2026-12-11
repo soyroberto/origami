@@ -85,3 +85,23 @@ test('root enables a moderate configurable split cadence without extra controls'
     assert.equal(w.document.querySelectorAll('a,button,input').length, 0);
   } finally { dom.window.close(); }
 });
+
+
+test('optional renderer accepts one private image, reuses polling and cannot bypass manifest validation', () => {
+  const f = fixture(), rendered = [];
+  try {
+    const controller = f.w.ShiftingTilesPhotos.mount(f.gallery, [], {libraryId: 'instagram',
+      createPlayback: (gallery, images) => rendered.push({gallery, images: Array.from(images)})});
+    f.requests[0].success({version: 1, images: f.images.slice(0, 1)}, 'success');
+    assert.equal(f.starts.length, 0); assert.equal(rendered.length, 1);
+    assert.deepEqual(rendered[0].images, f.images.slice(0, 1));
+    assert.equal(f.gallery.attr('data-photo-status'), 'ready');
+    controller.refresh(); f.requests[1].success({version: 1, images: f.images.slice(0, 3)}, 'success');
+    assert.equal(rendered.length, 1); assert.deepEqual(f.updates, [f.images.slice(0, 3)]);
+    controller.refresh(); f.requests[2].success({version: 1, images: ['https://public.example/private.jpg']}, 'success');
+    assert.equal(rendered.length, 1); assert.equal(f.updates.length, 1);
+    controller.refresh(); f.requests[3].success({version: 1, images: []}, 'success');
+    assert.deepEqual(f.updates.at(-1), []); assert.equal(f.gallery.css('visibility'), 'hidden');
+    controller.stop(); assert.equal(f.timers.size, 0);
+  } finally {f.dom.window.close();}
+});

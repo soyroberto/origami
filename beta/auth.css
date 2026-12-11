@@ -21,3 +21,10 @@ button:disabled { opacity: .45; cursor: wait; }
 .gallery-controls button, .gallery-controls select { padding: 7px 11px; font-size: 12px; background: #111b; color: #eee; border: 1px solid #666; border-radius: 8px; font-family: inherit; }
 .library-label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (max-height: 560px) { .access-panel { align-items: flex-start; height: 100dvh; } }
+.gallery-controls { max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: flex-end; }
+.gallery-controls select { min-width: 0; max-width: 40vw; text-overflow: ellipsis; }
+.gallery-controls select:focus-visible { outline: 3px solid #8fa5ab; outline-offset: 3px; }
+@media (pointer: coarse) {
+  .gallery-controls { opacity: .85; }
+  .gallery-controls button, .gallery-controls select { min-height: 44px; }
+}

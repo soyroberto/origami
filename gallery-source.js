@@ -163,6 +163,8 @@
     var storage;
     try { storage = window.localStorage; } catch (error) { storage = null; }
     var initialized = false;
+    // The optional renderer owns playback only, never manifest loading/access.
+    var minimumPhotos = typeof config.createPlayback === 'function' ? 1 : 8;
     var controller = createController({
       libraryId: library,
       fallback: fallback,
@@ -182,8 +184,8 @@
       onImages: function (images, source) {
         $gallery.attr("data-photo-source", source);
         $gallery.attr("data-photo-library", library === null ? "" : library);
-        $gallery.css("visibility", images.length >= 8 ? "" : "hidden");
-        if (images.length < 8) {
+        $gallery.css("visibility", images.length >= minimumPhotos ? "" : "hidden");
+        if (images.length < minimumPhotos) {
           $gallery.attr("data-photo-status", images.length ? "waiting-for-eight" : "empty");
           if (initialized) {
             // Eight distinct photos are required; never fill gaps with duplicates.
@@ -200,7 +202,8 @@
           var playbackOptions = { fallbackPhotos: fallback.slice() };
           if (config.dynamicRows) playbackOptions.dynamicRows = config.dynamicRows;
           if (config.aspectSelection === true) playbackOptions.aspectSelection = true;
-          $gallery.shiftingtiles(images.slice(), playbackOptions);
+          if (typeof config.createPlayback === 'function') config.createPlayback($gallery, images.slice(), playbackOptions);
+          else $gallery.shiftingtiles(images.slice(), playbackOptions);
         } else {
           // Replace the photo source in-place; do not duplicate animation timers/events.
           $gallery.trigger("st-photos-update", [images.slice()]);

@@ -1,0 +1,109 @@
+.photo-effects.photo-effects--cube {
+  overflow: hidden;
+  perspective: clamp(900px, calc(var(--cube-depth, 50vw) * 5), 3200px);
+  perspective-origin: 50% 50%;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-card {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  opacity: 1;
+  backface-visibility: hidden;
+  transform-origin: 50% 50% calc(var(--cube-depth, 50vw) * -1);
+  transform: rotateY(0deg);
+}
+
+.photo-effects.photo-effects--cube .effect-cube-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* A light-only overlay gives each face depth without duplicating its photo. */
+.photo-effects.photo-effects--cube .effect-cube-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgb(0 0 0 / 22%), rgb(0 0 0 / 5%) 50%, rgb(0 0 0 / 22%));
+  opacity: 0;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-entering,
+.photo-effects.photo-effects--cube .effect-cube-leaving {
+  will-change: transform;
+  animation-duration: var(--effect-transition-duration, 1600ms);
+  animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-entering {
+  animation-name: origami-cube-enter;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-leaving {
+  animation-name: origami-cube-leave;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-entering::after,
+.photo-effects.photo-effects--cube .effect-cube-leaving::after {
+  animation-duration: var(--effect-transition-duration, 1600ms);
+  animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-entering::after {
+  animation-name: origami-cube-light-in;
+}
+
+.photo-effects.photo-effects--cube .effect-cube-leaving::after {
+  animation-name: origami-cube-light-out;
+}
+
+@keyframes origami-cube-enter {
+  from { transform: rotateY(calc(var(--cube-direction, 1) * 90deg)); }
+  to { transform: rotateY(0deg); }
+}
+
+@keyframes origami-cube-leave {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(calc(var(--cube-direction, 1) * -90deg)); }
+}
+
+@keyframes origami-cube-light-in {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes origami-cube-light-out {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--cube .effect-cube-card,
+  .photo-effects.photo-effects--cube .effect-cube-card::after {
+    animation: none !important;
+    will-change: auto;
+  }
+
+  .photo-effects.photo-effects--cube .effect-cube-card {
+    transform: none;
+  }
+
+  .photo-effects.photo-effects--cube .effect-cube-leaving {
+    visibility: hidden;
+  }
+}

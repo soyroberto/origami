@@ -507,3 +507,37 @@ test('server-generated Cerca de label is preserved without repeating the approxi
   assert.equal(f.place.textContent, 'Cerca de Oaxaca, Oaxaca, México');
   assert.equal(data.place, null);
 });
+
+
+test('Origami photos reuse the exact private viewer, but folding faces cannot open', t => {
+  const f = fixture(t);
+  const pane = f.w.document.createElement('div'); pane.className = 'origami-photo';
+  f.g[0].appendChild(pane); f.fill(pane, photo('e', 'instagram'));
+  f.g.trigger('st-image-ready');
+  assert.equal(pane.getAttribute('role'), 'button');
+  assert.equal(pane.getAttribute('tabindex'), '0');
+  f.click(pane); assert.equal(f.c.isOpen(), true);
+  assert.equal(f.image.getAttribute('src'), photo('e', 'instagram'));
+  assert.equal(f.calls[0].url, `/api/photos/instagram/${hash('e')}.jpg/metadata`);
+  f.c.close();
+  f.g.addClass('origami-transitioning'); f.g.trigger('st-image-ready');
+  assert.equal(pane.getAttribute('aria-disabled'), 'true');
+  f.click(pane); assert.equal(f.c.isOpen(), false);
+  f.g.removeClass('origami-transitioning'); f.g.trigger('st-animate-after');
+  f.key(pane, 'Enter'); assert.equal(f.c.isOpen(), true);
+  f.c.close();
+  const face = f.w.document.createElement('div'); face.className = 'origami-fold__face';
+  f.g[0].appendChild(face); f.fill(face, photo('f'));
+  f.click(face); assert.equal(f.c.isOpen(), false);
+});
+
+test('effect photo opens its exact authorized path and outgoing/transitions cannot activate', t => {
+  const f = fixture(t); const card = f.w.document.createElement('div'); card.className = 'effect-card';
+  const tile = f.w.document.createElement('div'); tile.className = 'effect-photo'; card.append(tile); f.g[0].append(card);
+  f.fill(tile, photo('a','instagram')); f.g.trigger('st-image-ready');
+  f.click(tile); assert.equal(f.c.isOpen(), true);
+  assert.equal(f.image.getAttribute('src'), photo('a','instagram')); f.c.close();
+  f.g.addClass('effect-transitioning'); f.click(tile); assert.equal(f.c.isOpen(), false); f.g.removeClass('effect-transitioning');
+  card.classList.add('effect-outgoing'); f.click(tile); assert.equal(f.c.isOpen(), false);
+  card.classList.remove('effect-outgoing'); f.key(tile, 'Enter'); assert.equal(f.c.isOpen(), true);
+});

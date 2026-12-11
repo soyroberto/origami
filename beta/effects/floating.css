@@ -1,0 +1,109 @@
+.photo-effects.photo-effects--floating {
+  background: radial-gradient(ellipse at 48% 42%, #1b2028 0%, #0d1117 48%, #07090d 100%);
+  overflow: hidden;
+}
+
+.photo-effects.photo-effects--floating .floating-card {
+  --floating-center-x: var(--floating-x);
+  --floating-center-y: var(--floating-y);
+  --floating-bound-w: var(--floating-slot-w);
+  --floating-bound-h: var(--floating-slot-h);
+  --floating-active-tilt: var(--floating-tilt);
+  --floating-turn: 0.6deg;
+  position: absolute;
+  left: var(--floating-center-x);
+  top: var(--floating-center-y);
+  width: min(var(--floating-bound-w), calc(var(--floating-bound-h) * var(--floating-aspect)));
+  height: min(var(--floating-bound-h), calc(var(--floating-bound-w) / var(--floating-aspect)));
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: clamp(4px, 0.6vw, 10px);
+  background: #11151c;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 36%), 0 3px 12px rgb(0 0 0 / 24%);
+  z-index: var(--floating-layer, 1);
+  opacity: 1;
+  transform-origin: center;
+  transform: translate(-50%, -50%) rotate(var(--floating-active-tilt)) scale(var(--floating-depth));
+  animation: origami-floating-drift var(--floating-period, 43s) ease-in-out var(--floating-delay, 0s) infinite alternate;
+}
+
+.photo-effects.photo-effects--floating .floating-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgb(255 255 255 / 13%);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--floating .floating-card .effect-photo {
+  position: absolute;
+  inset: 0;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.photo-effects.photo-effects--floating .floating-card.floating-entering {
+  animation:
+    origami-floating-drift var(--floating-period, 43s) ease-in-out var(--floating-delay, 0s) infinite alternate,
+    origami-floating-arrive var(--effect-transition-duration, 1600ms) cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.photo-effects.photo-effects--floating .floating-card.floating-leaving {
+  animation:
+    origami-floating-drift var(--floating-period, 43s) ease-in-out var(--floating-delay, 0s) infinite alternate,
+    origami-floating-depart var(--effect-transition-duration, 1600ms) ease-in-out both;
+}
+
+@keyframes origami-floating-drift {
+  from {
+    transform: translate(-50%, -50%) rotate(var(--floating-active-tilt)) scale(var(--floating-depth));
+  }
+  to {
+    transform:
+      translate(
+        calc(-50% + clamp(-1vw, var(--floating-drift-x), 1vw)),
+        calc(-50% + clamp(-1dvh, var(--floating-drift-y), 1dvh))
+      )
+      rotate(calc(var(--floating-active-tilt) + var(--floating-turn)))
+      scale(calc(var(--floating-depth) + 0.01));
+  }
+}
+
+@keyframes origami-floating-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes origami-floating-depart {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (max-width: 640px), (max-aspect-ratio: 4/5) {
+  .photo-effects.photo-effects--floating .floating-card {
+    --floating-center-x: var(--floating-mobile-x);
+    --floating-center-y: var(--floating-mobile-y);
+    --floating-bound-w: var(--floating-mobile-w);
+    --floating-bound-h: var(--floating-mobile-h);
+    --floating-active-tilt: 0deg;
+    --floating-turn: 0deg;
+    border-radius: 5px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 34%), 0 2px 8px rgb(0 0 0 / 22%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--floating .floating-card,
+  .photo-effects.photo-effects--floating .floating-card.floating-entering,
+  .photo-effects.photo-effects--floating .floating-card.floating-leaving {
+    animation: none;
+    transition: none;
+    transform: translate(-50%, -50%) scale(var(--floating-depth));
+  }
+}

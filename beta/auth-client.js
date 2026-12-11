@@ -25,6 +25,14 @@
     return library === fallback ? '/' : '/?library=' + encodeURIComponent(library);
   }
 
+  var STYLE_KEY = 'origami-gallery-style';
+  var STYLES = ['mosaic', 'origami', 'kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook'];
+  function galleryStyle(value) { return STYLES.indexOf(value) >= 0 ? value : 'mosaic'; }
+  function rememberedStyle(win) {
+    try { return galleryStyle(win.localStorage.getItem(STYLE_KEY)); }
+    catch (_) { return 'mosaic'; }
+  }
+
   function createFlow(options) {
     var client = options.client, generation = 0, timer = null, stopped = false;
     var schedule = options.schedule || setTimeout, cancel = options.cancel || clearTimeout;
@@ -97,12 +105,10 @@
     var defaultLibrary = 'spotify', libraryId = 'spotify';
     var libraryStorageKey = 'origami-beta-oauth-library';
     var mounted = false;
+    var styleSelect = doc.getElementById('gallery-style'), style = rememberedStyle(win);
     var photoViewer = null;
-    function lockGallery() {
+    function unmountGallery() {
       if (photoViewer) { photoViewer.destroy(); photoViewer = null; }
-      galleryElement.hidden = true;
-      controls.hidden = true;
-      panel.hidden = false;
       if (!mounted) return;
       var gallery = win.jQuery(galleryElement);
       var source = gallery.data('shiftingtiles-source');
@@ -111,8 +117,45 @@
       if (source) source.stop();
       if (player) player.destroy();
       if (layout) layout.destroy();
-      gallery.empty().removeData('shiftingtiles-source').removeData('shiftingtiles-layout');
+      gallery.empty().removeData('shiftingtiles-source').removeData('shiftingtiles-layout')
+        .removeData('shiftingtiles-playback').removeData('st-modular-units')
+        .removeClass('shiftingtiles gallery-modular gallery-balanced leave left origami-gallery origami-transitioning photo-effects effect-transitioning effect-paused');
+      galleryElement.style.removeProperty('visibility');
       mounted = false;
+    }
+    function lockGallery() {
+      unmountGallery();
+      galleryElement.hidden = true;
+      controls.hidden = true;
+      panel.hidden = false;
+      if (styleSelect) styleSelect.disabled = true;
+    }
+    function mountGallery() {
+      if (mounted) return;
+      var gallery = win.jQuery(galleryElement);
+      var config = {libraryId: libraryId, refreshMs: 60000, aspectSelection: true,
+        dynamicRows: {enabled: true, probability: 0.25, minTransitionsBetweenChanges: 3, minTileWidth: 160, minTileHeight: 100}};
+      if (style === 'origami') {
+        if (!win.OrigamiGallery) throw new Error('Origami renderer unavailable');
+        config.createPlayback = function (target, images) {
+          return win.OrigamiGallery.attach({window: win, gallery: target, images: images});
+        };
+      } else if (style !== 'mosaic') {
+        if (!win.OrigamiEffects) throw new Error('Photo effect renderer unavailable');
+        var effect = style;
+        config.createPlayback = function (target, images) {
+          return win.OrigamiEffects.attach({window: win, gallery: target, images: images, effect: effect});
+        };
+      } else win.ShiftingTilesPlayer.attach(gallery);
+      // Set before starting the source so a partial mount is still disposable.
+      mounted = true;
+      win.ShiftingTilesPhotos.mount(gallery, [], config);
+      galleryElement.setAttribute('data-gallery-style', style);
+      if (styleSelect) { styleSelect.value = style; styleSelect.disabled = false; }
+      if (win.OrigamiPhotoViewer && typeof win.OrigamiPhotoViewer.attach === 'function') {
+        photoViewer = win.OrigamiPhotoViewer.attach({window: win, gallery: galleryElement,
+          onUnauthorized: function () { lockGallery(); flow.sync(); }});
+      }
     }
     function updateLibraries(ids, fallback) {
       if (!Array.isArray(ids) || ids.length > 20 || new Set(ids).size !== ids.length) throw new Error('Invalid libraries');
@@ -159,19 +202,7 @@
         panel.hidden = true;
         galleryElement.hidden = false;
         controls.hidden = false;
-        if (!mounted) {
-          var gallery = win.jQuery(galleryElement);
-          win.ShiftingTilesPlayer.attach(gallery);
-          win.ShiftingTilesPhotos.mount(gallery, [], {
-            libraryId: libraryId, refreshMs: 60000, aspectSelection: true,
-            dynamicRows: {enabled: true, probability: 0.25, minTransitionsBetweenChanges: 3, minTileWidth: 160, minTileHeight: 100}
-          });
-          mounted = true;
-          if (win.OrigamiPhotoViewer && typeof win.OrigamiPhotoViewer.attach === 'function') {
-            photoViewer = win.OrigamiPhotoViewer.attach({window: win, gallery: galleryElement,
-              onUnauthorized: function () { lockGallery(); flow.sync(); }});
-          }
-        }
+        mountGallery();
       }
     }
     async function request(url, init) {
@@ -205,6 +236,21 @@
           win.location.assign(libraryUrl(next, defaultLibrary));
         });
       }
+      // Do not let Shifting Tiles' legacy Space shortcut intercept selectors.
+      controls.addEventListener('keydown', function (event) { event.stopPropagation(); });
+      if (styleSelect) {
+        styleSelect.value = style;
+        styleSelect.addEventListener('change', function () {
+          var nextStyle = galleryStyle(styleSelect.value);
+          if (nextStyle === style) return;
+          style = nextStyle;
+          try { win.localStorage.setItem(STYLE_KEY, style); } catch (_) { /* Selection still works without storage. */ }
+          if (!mounted) return;
+          unmountGallery();
+          try { mountGallery(); }
+          catch (_) { lockGallery(); status.textContent = 'No se pudo iniciar este estilo. Reintenta comprobar el acceso.'; }
+        });
+      }
       var client = win.supabase.createClient(config.supabaseUrl, config.publishableKey, {
         auth: {flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true}
       });
@@ -231,5 +277,6 @@
       status.textContent = 'La prueba aún no está configurada. Comprueba la configuración de la beta y su SDK. No se cargarán fotos.';
     }
   }
-  return {createFlow: createFlow, boot: boot, selectedLibrary: selectedLibrary, libraryUrl: libraryUrl};
+  return {createFlow: createFlow, boot: boot, selectedLibrary: selectedLibrary, libraryUrl: libraryUrl,
+    galleryStyle: galleryStyle, rememberedStyle: rememberedStyle};
 }));

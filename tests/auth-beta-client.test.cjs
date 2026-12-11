@@ -221,6 +221,7 @@ function libraryDom(t, route, options = {}) {
   win.OrigamiAuthBeta = {};
   win.eval(fs.readFileSync(path.join(root, 'jquery-1.8.3.js'), 'utf8'));
   if (options.remembered !== undefined) win.sessionStorage.setItem('origami-beta-oauth-library', options.remembered);
+  if (options.style !== undefined) win.localStorage.setItem('origami-gallery-style', options.style);
   let session = options.signedOut ? null : {access_token: 'library-unit-test-not-production'};
   win.supabase = {createClient: () => ({auth: {
     getSession: async () => ({data: {session}, error: null}),
@@ -318,4 +319,113 @@ test('empty index allows identity checking but cannot mount local or default clo
   assert.equal(f.win.document.getElementById('private-gallery').hidden,true);
   assert.equal(f.win.document.getElementById('gallery-library').disabled,true);
   assert.match(f.win.document.getElementById('auth-status').textContent,/No hay bibliotecas habilitadas/);
+});
+
+
+test('gallery style is an enum; absent, malformed or unavailable storage keeps Mosaic', () => {
+  const {galleryStyle, rememberedStyle} = require('../beta/auth-client.js');
+  for (const value of [null, '', 'Origami', 'javascript:alert(1)', '__proto__', 'mosaic']) assert.equal(galleryStyle(value), 'mosaic');
+  assert.equal(galleryStyle('origami'), 'origami');
+  assert.equal(rememberedStyle({get localStorage() { throw Error('blocked'); }}), 'mosaic');
+  assert.equal(rememberedStyle({localStorage: {getItem: () => 'origami'}}), 'origami');
+});
+
+test('authorized style switching mounts only one engine, persists choice and cleans the old one', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = libraryDom(t, '/?library=instagram');
+  const counts = {mosaic: 0, origami: 0, stop: 0, destroy: 0, layout: 0, viewer: 0, close: 0};
+  let lastConfig;
+  f.win.ShiftingTilesPlayer.attach = gallery => {
+    counts.mosaic++;
+    gallery.addClass('shiftingtiles gallery-modular gallery-balanced leave left');
+    gallery.data('shiftingtiles-layout', {destroy() {counts.layout++;}});
+  };
+  f.win.OrigamiGallery = {attach({gallery}) {
+    counts.origami++; gallery.addClass('origami-gallery');
+    const engine = {destroy() {counts.destroy++;}};
+    gallery.data('shiftingtiles-playback', engine); return engine;
+  }};
+  f.win.ShiftingTilesPhotos.mount = (gallery, _fallback, config) => {
+    lastConfig = config;
+    gallery.data('shiftingtiles-source', {stop() {counts.stop++;}});
+    if (config.createPlayback) config.createPlayback(gallery, ['unit.jpg']);
+    else gallery.data('shiftingtiles-playback', {destroy() {counts.destroy++;}});
+  };
+  f.win.OrigamiPhotoViewer = {attach() {counts.viewer++; return {destroy() {counts.close++;}};}};
+  await boot(f.win);
+  const select = f.win.document.getElementById('gallery-style'), gallery = f.win.document.getElementById('private-gallery');
+  assert.equal(select.disabled, false); assert.equal(select.value, 'mosaic');
+  assert.deepEqual([counts.mosaic, counts.origami], [1, 0]);
+  for (const value of ['origami', 'mosaic', 'origami']) {
+    select.value = value; select.dispatchEvent(new f.win.Event('change', {bubbles: true}));
+    assert.equal(gallery.dataset.galleryStyle, value);
+    assert.equal(f.win.localStorage.getItem('origami-gallery-style'), value);
+    assert.equal(lastConfig.libraryId, 'instagram');
+    assert.equal(typeof lastConfig.createPlayback, value === 'origami' ? 'function' : 'undefined');
+    if (value === 'origami') assert.equal(gallery.classList.contains('gallery-modular'), false);
+    else assert.equal(gallery.classList.contains('origami-gallery'), false);
+  }
+  assert.deepEqual([counts.mosaic, counts.origami], [2, 2]);
+  assert.deepEqual([counts.stop, counts.destroy, counts.layout, counts.close], [3, 3, 2, 3]);
+  await f.win.OrigamiAuthBeta.flow.sync();
+  assert.equal(counts.viewer, 4, 'session refresh does not remount');
+  await f.win.OrigamiAuthBeta.flow.signOut();
+  assert.equal(gallery.hidden, true); assert.equal(select.disabled, true);
+  assert.equal(counts.stop, 4); assert.equal(counts.destroy, 4); assert.equal(counts.close, 4);
+});
+
+test('remembered Origami survives OAuth return without modifying callback or enabling access', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = libraryDom(t, '/auth/callback?code=unit-only', {style: 'origami', remembered: 'mx2026', signedOut: true});
+  f.win.OrigamiGallery = {attach() {throw Error('must not mount before authorization');}};
+  await boot(f.win);
+  assert.equal(f.win.document.getElementById('gallery-style').value, 'origami');
+  assert.equal(f.win.document.getElementById('gallery-style').disabled, true);
+  assert.deepEqual(f.mounts, []);
+  await f.win.OrigamiAuthBeta.flow.signIn('google');
+  assert.equal(f.oauth[0].options.redirectTo, f.origin + '/auth/callback');
+  assert.equal(f.win.localStorage.getItem('origami-gallery-style'), 'origami');
+});
+
+for (const effect of ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook']) {
+  test(`optional style ${effect} persists, mounts only after authorization and cleans up`, async t => {
+    const {boot, galleryStyle} = require('../beta/auth-client.js');
+    assert.equal(galleryStyle(effect), effect);
+    const f = libraryDom(t, '/?library=instagram', {style: effect});
+    let attached = 0, destroyed = 0, stopped = 0, viewers = 0, closed = 0;
+    f.win.OrigamiEffects = {attach({window, gallery, images, effect: selected}) {
+      assert.equal(window, f.win); assert.equal(selected, effect); assert.deepEqual(images, ['unit.jpg']); attached++;
+      gallery.addClass('photo-effects photo-effects--' + effect);
+      const api = {destroy() {destroyed++; gallery.removeClass('photo-effects photo-effects--' + effect);}};
+      gallery.data('shiftingtiles-playback', api); return api;
+    }};
+    f.win.ShiftingTilesPhotos.mount = (gallery, _fallback, config) => {
+      assert.equal(config.libraryId, 'instagram');
+      gallery.data('shiftingtiles-source', {stop() {stopped++;}});
+      if (config.createPlayback) config.createPlayback(gallery, ['unit.jpg']);
+      else gallery.data('shiftingtiles-playback', {destroy() {}});
+    };
+    f.win.OrigamiPhotoViewer = {attach() {viewers++; return {destroy() {closed++;}};}};
+    await boot(f.win);
+    const select = f.win.document.getElementById('gallery-style');
+    assert.equal(select.options.length, 8); assert.equal(select.value, effect); assert.equal(attached, 1);
+    await f.win.OrigamiAuthBeta.flow.sync(); assert.equal(attached, 1);
+    select.value = 'mosaic'; select.dispatchEvent(new f.win.Event('change', {bubbles: true}));
+    assert.equal(destroyed, 1); assert.equal(stopped, 1); assert.equal(closed, 1);
+    assert.equal(f.win.document.getElementById('private-gallery').classList.contains('photo-effects'), false);
+    select.value = effect; select.dispatchEvent(new f.win.Event('change', {bubbles: true}));
+    assert.equal(attached, 2); assert.equal(f.win.localStorage.getItem('origami-gallery-style'), effect);
+    assert.equal(viewers, 3);
+    await f.win.OrigamiAuthBeta.flow.signOut(); assert.equal(destroyed, 2); assert.equal(select.disabled, true);
+  });
+}
+
+test('new effect preference never enables a signed-out gallery or modifies OAuth callback', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = libraryDom(t, '/auth/callback?code=unit-only', {style:'cube', remembered:'mx2026', signedOut:true});
+  f.win.OrigamiEffects = {attach() {throw Error('must remain locked');}};
+  await boot(f.win); assert.deepEqual(f.mounts, []);
+  assert.equal(f.win.document.getElementById('gallery-style').disabled, true);
+  await f.win.OrigamiAuthBeta.flow.signIn('google');
+  assert.equal(f.oauth[0].options.redirectTo, f.origin + '/auth/callback');
 });

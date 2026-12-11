@@ -1,0 +1,91 @@
+.photo-effects.photo-effects--scrapbook {
+  overflow: hidden;
+  background-color: #514e46;
+  background-image:
+    radial-gradient(ellipse at 48% 36%, rgba(221, 211, 187, 0.12), transparent 73%),
+    repeating-linear-gradient(3deg, rgba(238, 227, 205, 0.024) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(93deg, rgba(27, 26, 22, 0.045) 0 1px, transparent 1px 7px);
+}
+
+.photo-effects.photo-effects--scrapbook .effect-card.scrapbook-card {
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1px;
+  background: #f0ecdf;
+  box-shadow:
+    0 1px 1px rgba(19, 17, 13, 0.20),
+    0 7px 17px rgba(19, 17, 13, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 250, 0.65);
+  transform: translate(-50%, -50%) rotate(var(--scrapbook-angle, -2deg));
+  transform-origin: 50% 50%;
+  z-index: var(--scrapbook-order, 1);
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
+
+.photo-effects.photo-effects--scrapbook .effect-card.scrapbook-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(78, 69, 52, 0.08);
+}
+
+.photo-effects.photo-effects--scrapbook .effect-photo.scrapbook-photo {
+  inset: var(--scrapbook-mat, clamp(8px, 1.9vmin, 24px));
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: 0;
+  transform: none;
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
+
+.photo-effects.photo-effects--scrapbook .effect-card.scrapbook-entering {
+  z-index: 5;
+  animation: origami-scrapbook-deposit var(--effect-transition-duration, 1600ms) cubic-bezier(0.2, 0.74, 0.25, 1) both;
+}
+
+.photo-effects.photo-effects--scrapbook .effect-card.scrapbook-leaving {
+  z-index: 0;
+  pointer-events: none;
+  animation: origami-scrapbook-remove var(--effect-transition-duration, 1600ms) ease-out both;
+}
+
+@keyframes origami-scrapbook-deposit {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -56%) rotate(calc(var(--scrapbook-angle, -2deg) + 1deg)) scale(1.055);
+  }
+  24% { opacity: 1; }
+  76% {
+    transform: translate(-50%, -49.7%) rotate(var(--scrapbook-angle, -2deg)) scale(0.998);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--scrapbook-angle, -2deg)) scale(1);
+  }
+}
+
+@keyframes origami-scrapbook-remove {
+  0% { opacity: 1; }
+  65%, 100% { opacity: 0; }
+}
+
+@media (max-width: 600px) {
+  .photo-effects.photo-effects--scrapbook .effect-card.scrapbook-card {
+    box-shadow: 0 1px 1px rgba(19, 17, 13, 0.20), 0 4px 10px rgba(19, 17, 13, 0.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--scrapbook .effect-card.scrapbook-card,
+  .photo-effects.photo-effects--scrapbook .effect-photo.scrapbook-photo {
+    animation: none !important;
+    transition: none !important;
+  }
+}

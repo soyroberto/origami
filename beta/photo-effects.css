@@ -1,0 +1,11 @@
+/* Common bounded stage. Every strategy is scoped to its own root modifier. */
+.photo-effects { position: relative; width: 100%; height: 100vh; height: 100dvh; overflow: hidden; isolation: isolate; background: #080a0b; }
+.photo-effects .effect-card { position: absolute; box-sizing: border-box; overflow: hidden; }
+.photo-effects .effect-photo { position: absolute; inset: 0; background-size: cover; background-position: center; background-repeat: no-repeat; cursor: pointer; }
+.photo-effects .effect-photo:focus-visible { outline: 3px solid white; outline-offset: -6px; }
+.photo-effects .effect-outgoing { pointer-events: none; }
+.photo-effects.effect-transitioning .effect-photo { cursor: default; }
+.photo-effects.effect-paused *, .photo-effects.effect-paused *::before, .photo-effects.effect-paused *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects *, .photo-effects *::before, .photo-effects *::after { animation: none !important; transition: none !important; }
+}

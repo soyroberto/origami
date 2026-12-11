@@ -24,7 +24,9 @@ Solo los UUID incluidos en `ORIGAMI_AUTHORIZED_UUIDS` pueden obtener manifiestos
 
 La versión visual tiene una única definición en `version.js`: **0.9.5**, etiqueta histórica `v0.9.5`. Promover autenticación a main no cambia esa etiqueta ni las animaciones. Los releases del servidor se identifican por commit y SHA256 en `release.json`, no reutilizando una etiqueta antigua.
 
-La galería comienza con ocho fotos y divide o compacta algunos bloques para mostrar entre cuatro y seis fotos por fila cuando el espacio y álbum lo permiten. Conserva Single/Duo, alineaciones modulares y la opción A aprobada: una foto por casilla, sin relleno desenfocado y con `cover`, que puede recortar bordes sin deformar. No se añaden sombras, enlaces ni texto permanente a las fotos. Consulta [reproducción de álbumes](docs/album-playback.md).
+El estilo predeterminado **Mosaico** comienza con ocho fotos y divide o compacta algunos bloques para mostrar entre cuatro y seis fotos por fila cuando el espacio y álbum lo permiten. Conserva Single/Duo, alineaciones modulares y la opción A aprobada: una foto por casilla, sin relleno desenfocado y con `cover`, que puede recortar bordes sin deformar. No se añaden sombras, enlaces ni texto permanente a sus fotos. Consulta [reproducción de álbumes](docs/album-playback.md).
+
+El selector añade **Origami, Ken Burns, Paneles deslizantes, Fotos flotantes, Clásico con fundido, Cubo fotográfico 3D y Álbum de recortes**. La elección se recuerda por navegador; no cambia biblioteca ni autenticación. Los siete estilos opcionales admiten una foto, respetan movimiento reducido y conservan el visor de foto entera con metadatos. Las opciones con `contain` muestran la fotografía completa; las de `cover` pueden recortar bordes. Son implementaciones web originales inspiradas, no componentes oficiales de Apple/Microsoft. Consulta [estilos, carga y pruebas](docs/gallery-styles.md).
 
 ## Desarrollo y paquetes
 

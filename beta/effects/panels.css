@@ -1,0 +1,71 @@
+/* Internal edges contribute 2px each, leaving 4px separators without an outer frame. */
+.photo-effects.photo-effects--panels .effect-card.panels-card {
+  position: absolute;
+  left: var(--panels-left, 0%);
+  top: var(--panels-top, 0%);
+  width: var(--panels-width, 100%);
+  height: var(--panels-height, 100%);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-card .effect-photo.panels-photo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-card.panels-leaving {
+  z-index: 1;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering {
+  z-index: 2;
+  will-change: clip-path;
+  animation-duration: var(--effect-transition-duration, 1600ms);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering.panels-open-x {
+  animation-name: origami-panels-open-x;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering.panels-open-y {
+  animation-name: origami-panels-open-y;
+}
+
+@keyframes origami-panels-open-x {
+  from { clip-path: inset(0 50% 0 50%); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes origami-panels-open-y {
+  from { clip-path: inset(50% 0 50% 0); }
+  to { clip-path: inset(0); }
+}
+
+@media (orientation: portrait) {
+  .photo-effects.photo-effects--panels .effect-card.panels-card {
+    left: var(--panels-portrait-left, 0%);
+    top: var(--panels-portrait-top, 0%);
+    width: var(--panels-portrait-width, 100%);
+    height: var(--panels-portrait-height, 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering {
+    animation: none;
+    clip-path: none;
+    will-change: auto;
+  }
+}
