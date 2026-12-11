@@ -426,7 +426,11 @@ test('a late already-destroyed download absorbs queued private errors after canc
   assert.ok(raw.destroyed); assert.equal(raw.listenerCount('error'), 0); assert.equal(raw.listenerCount('close'), 0);
 });
 
-test('standalone reader has a hard 5s deadline and at most 12 concurrent reads', async () => {
+test('standalone reader has a hard 5s deadline and at most 12 concurrent reads', async t => {
+  // PassThrough mocks have no socket to keep Node 22 alive while the production
+  // deadline is intentionally unrefed; this reference belongs only to the test.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
   const f = blobs(); await f.source.manifest(); const gates = [];
   f.records.get(sidecar(photo())).stream = () => { const raw = new PassThrough(); gates.push(raw); return raw; };
   const start = Date.now();
