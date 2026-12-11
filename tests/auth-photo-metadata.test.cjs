@@ -297,6 +297,43 @@ test('missing exact metadata Blob alone is pending; missing manifest/container/r
   assert.equal(missingManifest.reads(sidecar(photo())), 0);
 });
 
+async function realSdkHeadError(code, status = 404) {
+  const { ContainerClient } = require('@azure/storage-blob');
+  let calls = 0;
+  const client = new ContainerClient('https://fixtureaccount.blob.core.windows.net/fixture', undefined, {
+    retryOptions: { maxTries: 1 },
+    // The pinned SDK's HTTP-client seam uses legacy toJson headers. No network.
+    httpClient: { async sendRequest(request) {
+      calls++;
+      return { request, status, bodyAsText: '', headers: { toJson: () => code ? { 'x-ms-error-code': code } : {} } };
+    } }
+  });
+  let caught;
+  try { await client.getBlobClient('invented-metadata.json').getProperties(); } catch (error) { caught = error; }
+  assert.ok(caught); assert.equal(calls, 1); assert.equal(caught.statusCode, status);
+  assert.equal(caught.code, undefined); assert.equal(caught.details?.errorCode, code || undefined);
+  return caught;
+}
+
+test('real Azure SDK bodyless HEAD BlobNotFound is pending through the authorized API', async t => {
+  const error = await realSdkHeadError('BlobNotFound');
+  const f = blobs(); f.records.get(sidecar(photo())).propertiesError = error;
+  const app = await api(t, { source: f.source }); const headers = await app.login();
+  safeResponse(await app.request(route(photo())), 401);
+  for (const path of [route(photo()), route(photo()).replace('/metadata', '/place')]) {
+    const response = await app.request(path, { headers }); safeResponse(response, 200);
+    assert.deepEqual(response.data, { status: 'pending', data: null });
+  }
+  assert.equal(f.reads(sidecar(photo())), 1);
+});
+
+test('real Azure SDK bodyless HEAD container/resource/missing-code errors never become pending', async () => {
+  for (const [code, status] of [['ContainerNotFound', 404], ['ResourceNotFound', 404], [null, 404], ['BlobNotFound', 500], ['AuthorizationPermissionMismatch', 403]]) {
+    const f = blobs(); f.records.get(sidecar(photo())).propertiesError = await realSdkHeadError(code, status);
+    await assert.rejects(f.source.openMetadata(photo()), unavailable);
+  }
+});
+
 test('corrupt, wrong-photo, duplicate-key and invalid UTF8 sidecars are unavailable, never ready/pending', async () => {
   const text = JSON.stringify(record());
   for (const data of ['{bad', { ...record(), photoPath: photo(2) }, text.replace('"version":1', '"version":1,"version":1'),

@@ -350,7 +350,9 @@ function createBlobSource({ accountName, libraryId = 'spotify', containerClient,
         value = parsePhotoMetadata(Buffer.concat(chunks), blobName);
       } catch (error) {
         checkAbort(controller.signal);
-        if (error && error.statusCode === 404 && error.code === 'BlobNotFound') value = null;
+        // Bodyless HEAD errors put the service code in details, not error.code.
+        // Keep exact BlobNotFound matching; container/stream failures stay closed.
+        if (error && error.statusCode === 404 && (error.code ?? error.details?.errorCode) === 'BlobNotFound') value = null;
         else throw unavailable(error);
       }
       const latest = await manifest(controller.signal);
