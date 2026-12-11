@@ -86,3 +86,13 @@ Pruebas locales aprobadas: 480 Node, 1110 Python del sincronizador y 3 subtests,
 El usuario autoriza preparar el commit local de beta y generar el ZIP nuevo con SHA-256. Esta autorización sustituye el límite anterior de no commit para el visor. No incluye push, merge a main ni despliegue. También pide subir el ZIP si existe acceso a Cloud Shell; la subida del archivo no autoriza ejecutar el despliegue ni cambiar settings.
 
 Guardar únicamente la implementación coherente del visor, resolución offline, catálogo público/licencia, integración y pruebas/documentación. Generar con prepare_auth_release.py desde el commit limpio; comparar una segunda compilación y verificar inventarios/hash. Entregar la Web App de 25 archivos. El generador produce también una Function idéntica al runtime anterior, que no debe volver a desplegarse por este cambio. Mantener main y refs remotas en a55a7e4, F1, variables, Storage, Managed Identity y sincronizador sin cambios.
+
+## Diagnóstico mínimo de 5xx autorizado — 11 diciembre 2026
+
+El usuario autoriza ejecutar el plan Origami-plan-desbloqueo-main-20261211.md: instrumentar beta, probar, hacer push y desplegar solo la Web App con logging Filesystem temporal, verificando primero la captura. Promover main únicamente tras identificar/corregir el mecanismo de fallo y completar la aceptación sin nuevos 5xx. Esta autorización prevalece sobre los límites anteriores de no commit/push.
+
+Se conserva el hosting Azure F1 Melbourne, URL, Function y variables, Managed Identity, Supabase, ONEDRIVE_LIBRARIES y saauxfotos/$web. No se cambia frontend, layout, animaciones, dependencias ni límites/plazos. No se crea un endpoint público para provocar errores ni se activa logging W3C de Windows en Linux.
+
+AsyncLocalStorage separa el contexto de cada petición. X-Origami-Request-Id es generado por el servidor. Se registran fases y categorías cerradas, sin URLs privadas, query strings, cookies, tokens, UUID de usuario, GPS, nombres de fotos ni stacks. Se distinguen 5xx enviados, stream interrumpido tras 200, carga fría del catálogo y arranque. releaseId es el digest de los cuatro módulos instrumentados; el inventario externo lo vincula al commit. instanceId distingue procesos. El módulo privado beta/diagnostics.cjs entra en el paquete Web App de 26 archivos, no en su lista HTTP.
+
+Validación local final: 499 pruebas Node y 12 Python de empaquetado/generación aprobadas, Node24/macOS. Azure Node22 y la captura real continúan pendientes de despliegue. Instrumentar no corrige por sí solo los nueve 5xx históricos. La Function no necesita otro despliegue. Los hashes, snapshots de logging, resultados cloud y decisión de promoción se guardan en el informe de ejecución.

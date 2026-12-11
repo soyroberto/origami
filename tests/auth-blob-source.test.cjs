@@ -435,6 +435,7 @@ test('production factory uses ManagedIdentityCredential, fixed $web and bounded 
     module: { exports: {} }, Buffer,
     require(id) {
       if (id === 'node:stream') return require(id);
+      if (id === './diagnostics.cjs') return require('../beta/diagnostics.cjs');
       if (id === '@azure/identity') return { ManagedIdentityCredential };
       if (id === '@azure/storage-blob') return { BlobServiceClient };
       throw new Error('Unexpected import: ' + id);

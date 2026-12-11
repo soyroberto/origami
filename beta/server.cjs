@@ -8,6 +8,7 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { isUuid, readAllowlist } = require('./access.cjs');
 const { resolveRuntime } = require('./cloud-config.cjs');
+const diagnostic = require('./diagnostics.cjs');
 
 const DEFAULT_PORT = 8683;
 const SESSION_COOKIE = 'origami_beta_session';
@@ -109,6 +110,7 @@ function json(res, status, value) {
   if (res.destroyed || res.writableEnded) return;
   if (res.headersSent) { res.destroy(); return; }
   const body = JSON.stringify(value);
+  if (status >= 500) diagnostic.responseCode(value.error || 'not_configured');
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
   res.end(body);
 }
@@ -249,6 +251,7 @@ function contentType(relative) {
 function createServer(options = {}) {
   const runtime = options.runtime || resolveRuntime();
   const cloud = runtime.mode === 'app-service';
+  const diagnostics = diagnostic.createDiagnostics({ enabled: cloud, write: options.diagnosticLog });
   const rootDir = path.resolve(options.rootDir || path.join(__dirname, '..'));
   const betaDir = path.resolve(options.betaDir || path.join(rootDir, 'beta'));
   const allowlistPath = options.allowlistPath || path.join(betaDir, 'authorized-users.local.json');
@@ -278,13 +281,14 @@ function createServer(options = {}) {
   async function librarySelection(signal) {
     if (!cloud) return { library: 'spotify', libraries: ['spotify'] };
     const { createLibraryIndexSource, validatedLibraryIndex } = require('./blob-source.cjs');
+    diagnostic.phase('library_index');
     try {
       if (!libraryIndexSource) libraryIndexSource = createLibraryIndexSource({ accountName: runtime.accountName });
       const ids = validatedLibraryIndex(await libraryIndexSource.index(signal)).libraries;
       // Removed libraries cannot accumulate old caches as configuration evolves.
       for (const id of photoSources.keys()) if (!ids.includes(id)) photoSources.delete(id);
       return { library: ids.includes('spotify') ? 'spotify' : ids[0] || null, libraries: [...ids] };
-    } catch (_) { throw new RequestError(503, 'libraries_unavailable'); }
+    } catch (error) { diagnostic.capture(error); throw new RequestError(503, 'libraries_unavailable'); }
   }
   function sourceFor(libraryId) {
     if (!photoSources.has(libraryId)) {
@@ -338,6 +342,7 @@ function createServer(options = {}) {
     finally { if (timer) clearTimeout(timer); }
   }
   async function sessionFor(req) {
+    diagnostic.phase('authentication');
     purgeExpired();
     const id = cookieId(req);
     const session = id && sessions.get(id);
@@ -363,7 +368,7 @@ function createServer(options = {}) {
       ...(cloud ? { libraries: selection.libraries } : {}) };
   }
 
-  server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (req, res) => {
+  server = http.createServer({ maxHeaderSize: 16 * 1024 }, (req, res) => diagnostics.run(req, res, async () => {
     securityHeaders(res, cloud);
     // IncomingMessage may emit error after aborted; a disconnected client must
     // never crash the process after the body reader has cleaned its listeners.
@@ -391,6 +396,7 @@ function createServer(options = {}) {
         res.setHeader('Allow', pathname === '/api/logout' ? 'POST' : 'GET');
         throw new RequestError(405, 'method_not_allowed');
       }
+      diagnostic.phase('body');
       const body = await readBody(req);
       if (body) {
         if (!mutation || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) throw new RequestError(415, 'json_body_required');
@@ -456,12 +462,15 @@ function createServer(options = {}) {
         if (!cloud) throw new RequestError(404, 'not_found');
         const match = /^\/api\/photos\/([a-z0-9][a-z0-9_-]{0,47})\/([a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))\/(metadata|place)$/.exec(pathname);
         if (!match) throw new RequestError(404, 'not_found');
+        diagnostic.phase('metadata');
+        diagnostic.capacity(activePhotoRequests);
         if (activePhotoRequests >= 12) throw new RequestError(503, 'metadata_capacity');
         activePhotoRequests++;
+        diagnostic.capacity(activePhotoRequests);
         const controller = new AbortController();
-        const cancelRead = () => controller.abort();
+        const cancelRead = () => { if (req.aborted) diagnostic.abort('client'); controller.abort(); };
         const deadline = Date.now() + 5000;
-        const timer = setTimeout(cancelRead, 5000);
+        const timer = setTimeout(() => { diagnostic.abort('deadline'); controller.abort(); }, 5000);
         timer.unref();
         res.once('close', cancelRead);
         const photoPath = 'photos/onedrive/' + match[1] + '/' + match[2];
@@ -473,7 +482,7 @@ function createServer(options = {}) {
         }
         function live() {
           // A synchronous first catalogue build can postpone the abort timer.
-          if (Date.now() >= deadline) controller.abort();
+          if (Date.now() >= deadline) { diagnostic.abort('deadline'); controller.abort(); }
           if (controller.signal.aborted || res.destroyed) throw new RequestError(503, 'metadata_unavailable');
         }
         async function membership() {
@@ -485,6 +494,7 @@ function createServer(options = {}) {
           live();
           if (!selection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
           if (!photoSource) photoSource = sourceFor(match[1]);
+          diagnostic.phase('manifest');
           const manifest = await photoSource.manifest(controller.signal);
           await identity();
           live();
@@ -496,6 +506,7 @@ function createServer(options = {}) {
           const work = (async () => {
             await membership();
             live();
+            diagnostic.phase('metadata');
             const record = await photoSource.openMetadata(photoPath, controller.signal);
             live();
             const data = record === null ? null : require('./photo-metadata.cjs').validatePhotoMetadata(record, photoPath);
@@ -506,7 +517,12 @@ function createServer(options = {}) {
                 // No request coordinates, third-party APIs or metadata writes.
                 // The fixed offline catalogue resolves only this authorized photo.
                 const resolvePlace = options.resolvePlace || require('./place-resolver.cjs').resolvePlace;
-                const place = resolvePlace(data.location.latitude, data.location.longitude);
+                const cold = !options.resolvePlace && !require('./place-resolver.cjs').catalogueLoaded();
+                diagnostic.phase(cold ? 'catalogue' : 'resolution');
+                const started = performance.now();
+                let place, succeeded = false;
+                try { place = resolvePlace(data.location.latitude, data.location.longitude); succeeded = true; }
+                finally { diagnostics.catalogue(cold, performance.now() - started, succeeded); }
                 result = { status: place === null ? 'unavailable' : 'ready', data: place };
               }
             }
@@ -538,6 +554,7 @@ function createServer(options = {}) {
         } catch (error) {
           // Failure responses reveal no old record and still respect logout,
           // expiry and UUID revocation while an upstream operation was pending.
+          diagnostic.capture(error);
           await identity();
           if (error instanceof RequestError) throw error;
           throw new RequestError(503, 'metadata_unavailable');
@@ -558,12 +575,15 @@ function createServer(options = {}) {
         if (cloud) {
           const match = /^\/photos\/onedrive\/([a-z0-9][a-z0-9_-]{0,47})\/(gallery\.json|[a-f0-9]{64}\.(?:jpg|jpeg|png|webp|gif|avif))$/.exec(pathname);
           if (!match) throw new RequestError(404, 'not_found');
+          diagnostic.phase('blob');
+          diagnostic.capacity(activePhotoRequests);
           if (activePhotoRequests >= 12) throw new RequestError(503, 'photo_capacity');
           activePhotoRequests++;
+          diagnostic.capacity(activePhotoRequests);
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20000);
+          const timer = setTimeout(() => { diagnostic.abort('deadline'); controller.abort(); }, 20000);
           timer.unref();
-          const cancelRead = () => controller.abort();
+          const cancelRead = () => { if (req.aborted) diagnostic.abort('client'); controller.abort(); };
           res.once('close', cancelRead);
           let opened;
           async function stillAuthorized() {
@@ -579,19 +599,23 @@ function createServer(options = {}) {
             if (!selection.libraries.includes(match[1])) throw new RequestError(404, 'not_found');
             const photoSource = sourceFor(match[1]);
             if (match[2] === 'gallery.json') {
+              diagnostic.phase('manifest');
               const manifest = await photoSource.manifest(controller.signal);
               await stillAuthorized();
               return json(res, 200, manifest);
             }
+            diagnostic.phase('blob');
             opened = await photoSource.openPhoto(pathname.slice(1), controller.signal);
             await stillAuthorized();
             const gate = new Transform({ transform(chunk, encoding, callback) {
-              stillAuthorized().then(() => callback(null, chunk), callback);
+              stillAuthorized().then(() => { diagnostic.phase('streaming'); callback(null, chunk); }, callback);
             } });
             res.writeHead(200, { 'Content-Type': opened.contentType, 'Content-Length': opened.contentLength });
+            diagnostic.phase('streaming');
             await pipeline(opened.stream, gate, res, { signal: controller.signal });
             return;
           } catch (error) {
+            diagnostic.capture(error);
             if (error instanceof RequestError) throw error;
             const { BlobSourceError } = require('./blob-source.cjs');
             throw new RequestError(error instanceof BlobSourceError && error.status === 404 ? 404 : 503, 'photo_unavailable');
@@ -622,15 +646,18 @@ function createServer(options = {}) {
       if (!inRoot && !inBeta) throw new RequestError(404, 'not_found');
       const relative = inRoot ? ROOT_ASSETS[pathname] : BETA_ASSETS[pathname];
       let bytes;
+      diagnostic.phase('asset');
       try { bytes = await literalFile(inRoot ? rootDir : betaDir, relative); }
       catch (_) { throw new RequestError(404, 'not_found'); }
       res.writeHead(200, { 'Content-Type': contentType(relative), 'Content-Length': bytes.length });
       res.end(bytes);
     } catch (error) {
+      diagnostics.failed(error, error instanceof RequestError ? error.code : 'request_failed');
       req.resume();
       json(res, error instanceof RequestError ? error.status : 500, { error: error instanceof RequestError ? error.code : 'request_failed' });
     }
-  });
+  }));
+  server.once('listening', diagnostics.started);
   server.requestTimeout = 10000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;

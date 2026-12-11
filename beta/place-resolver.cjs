@@ -407,4 +407,4 @@ function resolvePlace(latitude, longitude) {
   return defaultResolver.resolve(latitude, longitude);
 }
 
-module.exports = { createPlaceResolver, resolvePlace };
+module.exports = { createPlaceResolver, resolvePlace, catalogueLoaded: () => Boolean(defaultIndex) };

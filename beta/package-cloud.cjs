@@ -17,6 +17,7 @@ const RUNTIME_FILES = Object.freeze([
   'shiftingtiles.less',
   'less-2.5.1.min.js',
   'beta/server.cjs',
+  'beta/diagnostics.cjs',
   'beta/access.cjs',
   'beta/cloud-config.cjs',
   'beta/blob-source.cjs',

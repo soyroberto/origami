@@ -1,6 +1,7 @@
 'use strict';
 
 const { Readable, Transform } = require('node:stream');
+const { upstreamReason } = require('./diagnostics.cjs');
 
 const MANIFEST_MAX_BYTES = 2 * 1024 * 1024;
 const PHOTO_MAX_BYTES = 50 * 1024 * 1024;
@@ -22,26 +23,27 @@ const CONTENT_TYPES = Object.freeze({
 const NOT_FOUND_CODES = new Set(['BlobNotFound', 'ContainerNotFound', 'ResourceNotFound']);
 
 class BlobSourceError extends Error {
-  constructor(status, code) {
+  constructor(status, code, reason = 'unavailable') {
     const notFound = status === 404 && code === 'BLOB_NOT_FOUND';
     super(notFound ? 'Blob not found' : 'Blob source unavailable');
     this.name = 'BlobSourceError';
     this.status = notFound ? 404 : 503;
     this.code = notFound ? 'BLOB_NOT_FOUND' : 'BLOB_UNAVAILABLE';
+    this.upstreamReason = upstreamReason({ upstreamReason: reason });
     // No Azure message, URL, headers, credential details, or cause is retained.
   }
 }
 
-function unavailable() {
-  return new BlobSourceError(503, 'BLOB_UNAVAILABLE');
+function unavailable(error) {
+  return new BlobSourceError(503, 'BLOB_UNAVAILABLE', error ? upstreamReason(error) : 'unavailable');
 }
 
 function sanitized(error) {
-  if (error instanceof BlobSourceError) return new BlobSourceError(error.status, error.code);
+  if (error instanceof BlobSourceError) return new BlobSourceError(error.status, error.code, error.upstreamReason);
   if (error && error.statusCode === 404 && NOT_FOUND_CODES.has(error.code)) {
-    return new BlobSourceError(404, 'BLOB_NOT_FOUND');
+    return new BlobSourceError(404, 'BLOB_NOT_FOUND', 'not_found');
   }
-  return unavailable();
+  return unavailable(error);
 }
 
 function checkAbort(signal) {
@@ -349,7 +351,7 @@ function createBlobSource({ accountName, libraryId = 'spotify', containerClient,
       } catch (error) {
         checkAbort(controller.signal);
         if (error && error.statusCode === 404 && error.code === 'BlobNotFound') value = null;
-        else throw unavailable();
+        else throw unavailable(error);
       }
       const latest = await manifest(controller.signal);
       checkAbort(controller.signal);
@@ -361,9 +363,9 @@ function createBlobSource({ accountName, libraryId = 'spotify', containerClient,
         metadataCache.set(blobName, { value, expiresAt: now() + (value === null ? METADATA_NEGATIVE_TTL_MS : METADATA_TTL_MS) });
       }
       return value;
-    } catch (_) {
+    } catch (error) {
       if (!state || epoch === state.epoch) metadataCache.delete(blobName);
-      throw unavailable();
+      throw unavailable(error);
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
