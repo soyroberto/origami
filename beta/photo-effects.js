@@ -9,7 +9,7 @@
 }(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
   var serial = 0;
-  var EFFECTS = ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook'];
+  var EFFECTS = ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook', 'mobile', 'wall', 'vintage', 'tiles'];
   function attach(options) {
     options = options || {};
     var gallery = options.gallery && (options.gallery.nodeType ? options.gallery : options.gallery[0]);
@@ -25,7 +25,7 @@
     var interval = Number(options.intervalMs) > 0 ? Number(options.intervalMs) : effect === 'kenburns' ? 16000 : 7000;
     var timeoutMs = Number(options.loadTimeoutMs) > 0 ? Number(options.loadTimeoutMs) : 12000;
     var strategy = descriptor.create({window: win, gallery: gallery, duration: duration});
-    if (!strategy || !Number.isInteger(strategy.maxVisible) || strategy.maxVisible < 1 || strategy.maxVisible > 4 ||
+    if (!strategy || !Number.isInteger(strategy.maxVisible) || strategy.maxVisible < 1 || strategy.maxVisible > 16 ||
         typeof strategy.layout !== 'function' || typeof strategy.transition !== 'function' || typeof strategy.settle !== 'function' || typeof strategy.destroy !== 'function') {
       throw new TypeError('Invalid photo effect strategy');
     }
@@ -151,6 +151,7 @@
     function reset(images) {
       ++generation; clearTimers('hold'); cancel(); finish(); clearTimers('hold');
       items.forEach(function (item) {$(item.card).remove();}); items = []; cursor = 0;
+      strategy.settle(items);
       queue = win.ShiftingTilesAlbumQueue.create(images); $gallery.css('visibility', 'hidden');
     }
     function update(_event, images) {

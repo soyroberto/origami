@@ -328,6 +328,10 @@ test('gallery style is an enum; absent, malformed or unavailable storage keeps M
   assert.equal(galleryStyle('origami'), 'origami');
   assert.equal(rememberedStyle({get localStorage() { throw Error('blocked'); }}), 'mosaic');
   assert.equal(rememberedStyle({localStorage: {getItem: () => 'origami'}}), 'origami');
+  for (const value of ['mobile', 'wall', 'vintage', 'tiles']) {
+    assert.equal(galleryStyle(value), value);
+    assert.equal(rememberedStyle({localStorage: {getItem: () => value}}), value);
+  }
 });
 
 test('authorized style switching mounts only one engine, persists choice and cleans the old one', async t => {
@@ -387,7 +391,7 @@ test('remembered Origami survives OAuth return without modifying callback or ena
   assert.equal(f.win.localStorage.getItem('origami-gallery-style'), 'origami');
 });
 
-for (const effect of ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook']) {
+for (const effect of ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook', 'mobile', 'wall', 'vintage', 'tiles']) {
   test(`optional style ${effect} persists, mounts only after authorization and cleans up`, async t => {
     const {boot, galleryStyle} = require('../beta/auth-client.js');
     assert.equal(galleryStyle(effect), effect);
@@ -408,7 +412,7 @@ for (const effect of ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scra
     f.win.OrigamiPhotoViewer = {attach() {viewers++; return {destroy() {closed++;}};}};
     await boot(f.win);
     const select = f.win.document.getElementById('gallery-style');
-    assert.equal(select.options.length, 8); assert.equal(select.value, effect); assert.equal(attached, 1);
+    assert.equal(select.options.length, 12); assert.equal(select.value, effect); assert.equal(attached, 1);
     await f.win.OrigamiAuthBeta.flow.sync(); assert.equal(attached, 1);
     select.value = 'mosaic'; select.dispatchEvent(new f.win.Event('change', {bubbles: true}));
     assert.equal(destroyed, 1); assert.equal(stopped, 1); assert.equal(closed, 1);

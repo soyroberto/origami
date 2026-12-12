@@ -545,3 +545,24 @@ test('logout cancels an in-flight validated login before it can restore cookie o
   assert.equal(late.headers['set-cookie'], undefined);
   assert.equal((await f.request(PREFIX + 'f1.jpeg', {headers: {Cookie: browserCookie}})).status, 401);
 });
+
+for (const effect of ['mobile', 'wall', 'vintage', 'tiles']) {
+  for (const extension of ['js', 'css']) {
+    test(`new ${effect}.${extension} is a literal public asset; private content stays auth-first`, async t => {
+      const f = await fixture(t);
+      const directory = path.join(f.betaDir, 'effects');
+      fs.mkdirSync(directory, {recursive: true});
+      const source = fs.readFileSync(path.join(__dirname, '..', 'beta', 'effects', `${effect}.${extension}`));
+      fs.writeFileSync(path.join(directory, `${effect}.${extension}`), source);
+      const response = await f.request(`/effects/${effect}.${extension}`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.bytes, source);
+      commonHeaders(response);
+      assert.equal((await f.request(`/beta/effects/${effect}.${extension}`)).status, 404);
+      assert.equal((await f.request(`/effects/${effect}.test.cjs`)).status, 404);
+      assert.equal((await f.request(PREFIX + 'gallery.json')).status, 401);
+      assert.equal((await f.request(PREFIX + 'f1.jpeg')).status, 401);
+      assert.equal(f.calls, 0, 'public JS/CSS must not call the identity provider');
+    });
+  }
+}

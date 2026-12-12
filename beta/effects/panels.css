@@ -1,4 +1,9 @@
-/* Internal edges contribute 2px each, leaving 4px separators without an outer frame. */
+/* Independently implemented sliding panels. Black, two-pixel internal seams. */
+.photo-effects.photo-effects--panels {
+  background: #000;
+  overflow: hidden;
+}
+
 .photo-effects.photo-effects--panels .effect-card.panels-card {
   position: absolute;
   left: var(--panels-left, 0%);
@@ -10,8 +15,13 @@
   padding: 0;
   border: 0;
   border-radius: 0;
+  background: transparent;
   overflow: hidden;
+  opacity: 1;
+  transform: none;
   z-index: 0;
+  animation: none;
+  transition: none;
 }
 
 .photo-effects.photo-effects--panels .effect-card.panels-card .effect-photo.panels-photo {
@@ -20,52 +30,77 @@
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  animation: none;
+  transition: none;
 }
 
-.photo-effects.photo-effects--panels .effect-card.panels-card.panels-leaving {
+/* Animate all four geometry properties with exactly the same progress.
+   The two halves of each shared edge therefore remain joined throughout. */
+.photo-effects.photo-effects--panels .effect-card.panels-moving {
+  animation: origami-panels-geometry var(--panels-duration, var(--effect-transition-duration, 1600ms)) cubic-bezier(0.65, 0, 0.35, 1) both;
+  will-change: left, top, width, height;
+}
+
+.photo-effects.photo-effects--panels .effect-card.panels-leaving {
   z-index: 1;
+  pointer-events: none;
 }
 
-.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering {
+.photo-effects.photo-effects--panels .effect-card.panels-entering {
   z-index: 2;
-  will-change: clip-path;
-  animation-duration: var(--effect-transition-duration, 1600ms);
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  animation-fill-mode: both;
-  animation-iteration-count: 1;
 }
 
-.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering.panels-open-x {
-  animation-name: origami-panels-open-x;
+/* The incoming viewport is transparent wherever its translated photograph
+   has not arrived. The outgoing photograph slides away at the SAME rate.
+   No masks, duplicated photo children, scales, opacity blends, or stretches. */
+.photo-effects.photo-effects--panels .effect-card.panels-entering .effect-photo.panels-photo {
+  animation: origami-panels-arrive var(--panels-duration, var(--effect-transition-duration, 1600ms)) cubic-bezier(0.65, 0, 0.35, 1) both;
+  will-change: transform;
 }
 
-.photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering.panels-open-y {
-  animation-name: origami-panels-open-y;
+.photo-effects.photo-effects--panels .effect-card.panels-leaving .effect-photo.panels-photo {
+  animation: origami-panels-depart var(--panels-duration, var(--effect-transition-duration, 1600ms)) cubic-bezier(0.65, 0, 0.35, 1) both;
+  will-change: transform;
 }
 
-@keyframes origami-panels-open-x {
-  from { clip-path: inset(0 50% 0 50%); }
-  to { clip-path: inset(0); }
-}
-
-@keyframes origami-panels-open-y {
-  from { clip-path: inset(50% 0 50% 0); }
-  to { clip-path: inset(0); }
-}
-
-@media (orientation: portrait) {
-  .photo-effects.photo-effects--panels .effect-card.panels-card {
-    left: var(--panels-portrait-left, 0%);
-    top: var(--panels-portrait-top, 0%);
-    width: var(--panels-portrait-width, 100%);
-    height: var(--panels-portrait-height, 100%);
+@keyframes origami-panels-geometry {
+  from {
+    left: var(--panels-from-left, 0%);
+    top: var(--panels-from-top, 0%);
+    width: var(--panels-from-width, 100%);
+    height: var(--panels-from-height, 100%);
+  }
+  to {
+    left: var(--panels-left, 0%);
+    top: var(--panels-top, 0%);
+    width: var(--panels-width, 100%);
+    height: var(--panels-height, 100%);
   }
 }
 
+@keyframes origami-panels-arrive {
+  from { transform: translate3d(var(--panels-enter-x, 100%), var(--panels-enter-y, 0%), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes origami-panels-depart {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(var(--panels-exit-x, -100%), var(--panels-exit-y, 0%), 0); }
+}
+
+/* Also covered by the shared .photo-effects reduced-motion rule. Explicit
+   end states keep this stylesheet safe when used with only its own root. */
 @media (prefers-reduced-motion: reduce) {
-  .photo-effects.photo-effects--panels .effect-card.panels-card.panels-entering {
-    animation: none;
-    clip-path: none;
+  .photo-effects.photo-effects--panels .effect-card.panels-card,
+  .photo-effects.photo-effects--panels .effect-card.panels-card .effect-photo.panels-photo {
+    animation: none !important;
+    transition: none !important;
     will-change: auto;
+    transform: none;
+  }
+  .photo-effects.photo-effects--panels .effect-card.panels-leaving {
+    visibility: hidden;
   }
 }

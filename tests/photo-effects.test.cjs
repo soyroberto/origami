@@ -10,8 +10,8 @@ const INTERVAL = 1000;
 const TRANSITION = 80;
 const LOAD_TIMEOUT = 4000;
 const FINISH_TIMEOUT = TRANSITION + 100;
-const EFFECTS = ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook'];
-const MAX_VISIBLE = {kenburns: 1, panels: 4, floating: 3, classic: 1, cube: 1, scrapbook: 3};
+const EFFECTS = ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook', 'mobile', 'wall', 'vintage', 'tiles'];
+const MAX_VISIBLE = {kenburns: 1, panels: 4, floating: 3, classic: 1, cube: 1, scrapbook: 3, mobile: 5, wall: 12, vintage: 5, tiles: 6};
 const source = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const photos = (count, directory = 'effects') =>
   Array.from({length: count}, (_, index) => `photos/${directory}/photo-${index}.jpg`);
@@ -152,12 +152,12 @@ function fixture(t, count = 20, options = {}) {
   }
   function ready() {
     // Completing a slot can start the next one, so drain rather than take one snapshot.
-    for (let guard = 0; guard < 10; guard++) {
+    for (let guard = 0; guard < 32; guard++) {
       const request = requests.find(candidate => typeof candidate.onload === 'function');
       if (!request) return;
       load(request);
     }
-    assert.fail('preload pump did not become idle after ten completions');
+    assert.fail('preload pump did not become idle after thirty-two completions');
   }
   function close() {
     if (closed) return;
@@ -167,7 +167,7 @@ function fixture(t, count = 20, options = {}) {
   return {
     dom, w, $, gallery, element, source: images, api, effect, maxVisible, spy: spy.state,
     timers, requests, inFlight, events, resizeListeners, observers, mediaQueries, motion, maps,
-    cards: () => Array.from(element.querySelectorAll(':scope > .effect-card')),
+    cards: () => Array.from(element.querySelectorAll('.effect-card')),
     nominalTimers: () => [...timers.values()].filter(timer => timer.ms === INTERVAL),
     maxInFlight: () => maximumInFlight,
     load, ready, runTimer, pause, close,
@@ -242,7 +242,7 @@ function cachedPhotoNodes(f) {
     .filter(node => node && node.nodeType === 1 && node.classList.contains('effect-photo'));
 }
 
-test('UMD exposes CommonJS APIs without a DOM and registers all six browser descriptors', t => {
+test('UMD exposes CommonJS APIs without a DOM and registers all ten browser descriptors', t => {
   for (const file of ['beta/photo-effects.js', ...EFFECTS.map(effect => `beta/effects/${effect}.js`)]) {
     const context = {module: {exports: {}}};
     vm.runInNewContext(source(file), context, {filename: file});
@@ -336,7 +336,7 @@ test('panels reserves four initial slots atomically, preloads at most two and th
   assert.equal(f.inFlight.size, 0);
 });
 
-for (const effect of ['panels', 'classic']) {
+for (const effect of ['panels', 'classic', 'mobile', 'wall', 'vintage', 'tiles']) {
   test(`${effect}: one photo remains static through automatic and manual frames`, t => {
     const f = fixture(t, 1, {effect});
     assert.equal(f.requests.length, 1);
@@ -664,7 +664,7 @@ for (const kind of ['document hidden', 'gallery hidden', 'gallery inert']) {
   });
 }
 
-for (const effect of ['panels', 'classic']) {
+for (const effect of ['panels', 'classic', 'mobile', 'wall', 'vintage', 'tiles']) {
   test(`${effect}: reduced motion commits and settles without strategy transitions or a finish timer`, t => {
     const f = fixture(t, 20, {effect, reducedMotion: true});
     f.ready();
@@ -731,6 +731,13 @@ for (const effect of EFFECTS) {
     assertPhotos(f);
     f.resize(540, 960);
     assertPhotos(f);
+    f.update([]);
+    assert.equal(f.api.stats().photoCount, 0);
+    assert.equal(f.cards().length, 0);
+    assert.equal(retainedDetachedNodes(f.maps).size, 0, 'an empty manifest must release strategy-owned retired DOM immediately');
+    f.update(photos(20, 'restored'));
+    f.ready();
+    assert.equal(assertPhotos(f).length, MAX_VISIBLE[effect]);
     const currentCards = f.cards();
     f.api.destroy();
     assert.ok(currentCards.every(card => !card.isConnected));

@@ -1,0 +1,141 @@
+/* Estampas / Vintage Prints. Original CSS materials; no external assets. */
+.photo-effects.photo-effects--vintage {
+  background-color: #827b6e;
+  background-image:
+    radial-gradient(ellipse at 43% 36%, rgba(244, 232, 209, 0.24), transparent 68%),
+    radial-gradient(ellipse at 52% 55%, transparent 35%, rgba(48, 42, 33, 0.20) 100%),
+    repeating-linear-gradient(7deg, rgba(246, 234, 213, 0.035) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(97deg, rgba(51, 44, 33, 0.028) 0 1px, transparent 1px 6px);
+  perspective: var(--vintage-perspective, 1800px);
+  perspective-origin: 50% 50%;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-card {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  box-sizing: border-box;
+  overflow: visible;
+  background-color: #f5f0e5;
+  background-image:
+    linear-gradient(125deg, rgba(255, 254, 249, 0.62), rgba(203, 186, 151, 0.09)),
+    repeating-linear-gradient(22deg, rgba(129, 112, 78, 0.028) 0 1px, transparent 1px 3px);
+  box-shadow:
+    1px 2px 0 #d2c8b5,
+    0 2px 2px rgba(36, 29, 20, 0.22),
+    0 var(--vintage-shadow-y, 8px) var(--vintage-shadow-blur, 19px) rgba(36, 29, 20, 0.24),
+    inset 0 0 0 1px rgba(255, 254, 245, 0.80);
+  transform: var(--vintage-pose);
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  z-index: var(--vintage-order, 1);
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(95, 79, 51, 0.11);
+  background: linear-gradient(145deg, rgba(255, 248, 228, 0.035), transparent 55%, rgba(107, 77, 35, 0.035));
+}
+
+.photo-effects.photo-effects--vintage .effect-photo.vintage-photo {
+  position: absolute;
+  inset: var(--vintage-mat, 18px) var(--vintage-mat, 18px) var(--vintage-bottom, 26px);
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: 0;
+  transform: none;
+  filter: sepia(0.18) saturate(0.84) contrast(0.96) brightness(1.035) blur(var(--vintage-focus, 0px));
+  box-shadow: inset 0 0 0 1px rgba(68, 51, 27, 0.07);
+  animation: none;
+  transition: none;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-entering {
+  will-change: transform;
+  animation: origami-vintage-deposit var(--effect-transition-duration, 1600ms) cubic-bezier(0.19, 0.72, 0.24, 1) both;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-entering .effect-photo.vintage-photo {
+  animation: origami-vintage-focus var(--effect-transition-duration, 1600ms) ease-out both;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-receding,
+.photo-effects.photo-effects--vintage .effect-card.vintage-leaving {
+  will-change: transform;
+  animation: origami-vintage-recede var(--effect-transition-duration, 1600ms) cubic-bezier(0.24, 0.66, 0.25, 1) both;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-receding .effect-photo.vintage-photo,
+.photo-effects.photo-effects--vintage .effect-card.vintage-leaving .effect-photo.vintage-photo {
+  animation: origami-vintage-refocus var(--effect-transition-duration, 1600ms) ease-in-out both;
+}
+
+.photo-effects.photo-effects--vintage .effect-card.vintage-leaving {
+  pointer-events: none;
+}
+
+/* An opaque, elevated print travels from above the table, pitches in 3D,
+   then makes a small paper-like landing. This is not a crossfade. */
+@keyframes origami-vintage-deposit {
+  0% {
+    transform: translate3d(calc(-50% - 12vmin), calc(-50% - 52vh), 180px) rotateX(23deg) rotateY(-11deg) rotateZ(calc(var(--vintage-angle) - 8deg)) scale(1.055);
+    box-shadow: 3px 3px 0 #d2c8b5, 0 36px 58px rgba(36, 29, 20, 0.16);
+  }
+  68% {
+    transform: translate3d(calc(-50% + 0.6vmin), calc(-50% + 0.7vmin), calc(var(--vintage-z) + 18px)) rotateX(-2deg) rotateY(1.5deg) rotateZ(calc(var(--vintage-angle) + 0.6deg));
+    box-shadow: 1px 2px 0 #d2c8b5, 0 14px 26px rgba(36, 29, 20, 0.24);
+  }
+  86% {
+    transform: translate3d(-50%, -50%, calc(var(--vintage-z) + 2px)) rotateX(0.5deg) rotateZ(calc(var(--vintage-angle) - 0.15deg));
+  }
+  100% {
+    transform: var(--vintage-pose);
+    box-shadow: 1px 2px 0 #d2c8b5, 0 2px 2px rgba(36, 29, 20, 0.22), 0 var(--vintage-shadow-y) var(--vintage-shadow-blur) rgba(36, 29, 20, 0.24), inset 0 0 0 1px rgba(255, 254, 245, 0.80);
+  }
+}
+
+/* Every survivor shifts to its next chronological depth, independently of
+   the array slot replaced by the engine. The outgoing print sinks below all. */
+@keyframes origami-vintage-recede {
+  from {
+    left: var(--vintage-from-left);
+    top: var(--vintage-from-top);
+    transform: var(--vintage-from-pose);
+    box-shadow: 1px 2px 0 #d2c8b5, 0 2px 2px rgba(36, 29, 20, 0.22), 0 var(--vintage-from-shadow-y) var(--vintage-from-shadow-blur) rgba(36, 29, 20, 0.24), inset 0 0 0 1px rgba(255, 254, 245, 0.80);
+  }
+  to {
+    left: var(--vintage-left);
+    top: var(--vintage-top);
+    transform: var(--vintage-pose);
+    box-shadow: 1px 2px 0 #d2c8b5, 0 2px 2px rgba(36, 29, 20, 0.22), 0 var(--vintage-shadow-y) var(--vintage-shadow-blur) rgba(36, 29, 20, 0.24), inset 0 0 0 1px rgba(255, 254, 245, 0.80);
+  }
+}
+
+@keyframes origami-vintage-focus {
+  0% { filter: sepia(0.18) saturate(0.84) contrast(0.96) brightness(1.035) blur(0.85px); }
+  68%, 100% { filter: sepia(0.18) saturate(0.84) contrast(0.96) brightness(1.035) blur(var(--vintage-focus, 0px)); }
+}
+
+@keyframes origami-vintage-refocus {
+  from { filter: sepia(0.18) saturate(0.84) contrast(0.96) brightness(1.035) blur(var(--vintage-from-focus, 0px)); }
+  to { filter: sepia(0.18) saturate(0.84) contrast(0.96) brightness(1.035) blur(var(--vintage-focus, 0px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--vintage .effect-card.vintage-card,
+  .photo-effects.photo-effects--vintage .effect-photo.vintage-photo {
+    animation: none !important;
+    transition: none !important;
+    will-change: auto;
+  }
+}

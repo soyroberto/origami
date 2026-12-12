@@ -1,0 +1,135 @@
+/* Original shifting mosaic. Every shared cut moves with the same clock/easing.
+   No crossfade, background downloads, extra surfaces, or legacy renderer code. */
+.photo-effects.photo-effects--tiles {
+  background: #080a0b;
+  --tiles-easing: cubic-bezier(0.42, 0, 0.28, 1);
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-card {
+  position: absolute;
+  left: var(--tiles-left, 0%);
+  top: var(--tiles-top, 0%);
+  width: var(--tiles-width, 100%);
+  height: var(--tiles-height, 100%);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: transparent;
+  opacity: 1;
+  transform: none;
+  perspective: 1000px;
+  z-index: 1;
+}
+
+/* The cells abut without geometric gaps. Two one-pixel inner edges make the
+   narrow dark seam; no rounding of independent pixel widths can open holes. */
+.photo-effects.photo-effects--tiles .effect-card.tiles-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(8, 10, 11, 0.92);
+  z-index: 2;
+}
+
+.photo-effects.photo-effects--tiles .effect-photo.tiles-photo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: 50% 50%;
+  background-repeat: no-repeat;
+  opacity: 1;
+  scale: 1.045;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  animation: origami-tiles-drift var(--tiles-drift-duration, 24s) ease-in-out infinite alternate;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-card:nth-child(2n) {
+  --tiles-drift-duration: 29s;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-card:nth-child(3n) {
+  --tiles-drift-duration: 33s;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-shifting {
+  will-change: left, top, width, height;
+  animation: origami-tiles-reflow var(--tiles-duration, var(--effect-transition-duration, 1600ms)) var(--tiles-easing) both;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-leaving {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-entering {
+  z-index: 3;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-entering .effect-photo.tiles-photo {
+  will-change: transform;
+  animation:
+    origami-tiles-drift var(--tiles-drift-duration, 24s) ease-in-out infinite alternate,
+    origami-tiles-arrive var(--tiles-duration, var(--effect-transition-duration, 1600ms)) var(--tiles-easing) both;
+}
+
+.photo-effects.photo-effects--tiles .effect-card.tiles-leaving .effect-photo.tiles-photo {
+  will-change: transform;
+  animation:
+    origami-tiles-drift var(--tiles-drift-duration, 24s) ease-in-out infinite alternate,
+    origami-tiles-depart var(--tiles-duration, var(--effect-transition-duration, 1600ms)) var(--tiles-easing) both;
+}
+
+@keyframes origami-tiles-reflow {
+  from {
+    left: var(--tiles-from-left);
+    top: var(--tiles-from-top);
+    width: var(--tiles-from-width);
+    height: var(--tiles-from-height);
+  }
+  to {
+    left: var(--tiles-left);
+    top: var(--tiles-top);
+    width: var(--tiles-width);
+    height: var(--tiles-height);
+  }
+}
+
+/* A little depth within each clipped cell, not a whole-stage tilt. The photos
+   have matching travel/easing, so the outgoing covers the incoming's wake. */
+@keyframes origami-tiles-arrive {
+  from { transform: translate3d(var(--tiles-travel-x, 100%), var(--tiles-travel-y, 0%), 0); }
+  50% { transform: translate3d(calc(0.5 * var(--tiles-travel-x, 100%)), calc(0.5 * var(--tiles-travel-y, 0%)), 6px); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes origami-tiles-depart {
+  from { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(calc(-0.5 * var(--tiles-travel-x, 100%)), calc(-0.5 * var(--tiles-travel-y, 0%)), 6px); }
+  to { transform: translate3d(calc(-1 * var(--tiles-travel-x, 100%)), calc(-1 * var(--tiles-travel-y, 0%)), 0); }
+}
+
+@keyframes origami-tiles-drift {
+  from { background-position: 47% 49%; scale: 1.045; }
+  to { background-position: 53% 51%; scale: 1.075; }
+}
+
+/* Complements the shared root's pause/reduced-motion policy. Keyframe fill must
+   never leave a photo outside its cell when motion is disabled mid-transition. */
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--tiles .effect-card.tiles-card,
+  .photo-effects.photo-effects--tiles .effect-photo.tiles-photo {
+    animation: none !important;
+    transition: none !important;
+    will-change: auto;
+    transform: none;
+    scale: 1;
+  }
+  .photo-effects.photo-effects--tiles .effect-card.tiles-leaving {
+    visibility: hidden;
+  }
+}

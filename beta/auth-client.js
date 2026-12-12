@@ -26,7 +26,7 @@
   }
 
   var STYLE_KEY = 'origami-gallery-style';
-  var STYLES = ['mosaic', 'origami', 'kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook'];
+  var STYLES = ['mosaic', 'origami', 'kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook', 'mobile', 'wall', 'vintage', 'tiles'];
   function galleryStyle(value) { return STYLES.indexOf(value) >= 0 ? value : 'mosaic'; }
   function rememberedStyle(win) {
     try { return galleryStyle(win.localStorage.getItem(STYLE_KEY)); }

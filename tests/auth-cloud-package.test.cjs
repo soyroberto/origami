@@ -37,6 +37,10 @@ const ASSETS = [
   'beta/about/imagenes/08-origami-geonames.webp',
   'beta/about/imagenes/09-origami-mosaico-visor.webp',
   'beta/about/imagenes/10-origami-entrega-diagnostico.webp',
+  'beta/effects/mobile.js', 'beta/effects/mobile.css',
+  'beta/effects/wall.js', 'beta/effects/wall.css',
+  'beta/effects/vintage.js', 'beta/effects/vintage.css',
+  'beta/effects/tiles.js', 'beta/effects/tiles.css',
   'beta/place-resolver.cjs', 'beta/data/geonames-cities500.json.gz', 'beta/data/GEONAMES-LICENSE.txt'
 ];
 const SHIPPED = [...ASSETS, 'package.json', 'package-lock.json'].sort();
@@ -201,7 +205,7 @@ function assertCiStructure(pkg, lock, sourceLock) {
 }
 
 for (const lockVersion of [3, 2]) {
-  test('packages exactly 54 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
+  test('packages exactly 62 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
     const f = fixture(t, lockVersion);
     const before = snapshot(f.rootDir);
     const sourceLock = json(path.join(f.rootDir, 'package-lock.json'));
@@ -472,7 +476,7 @@ test('CLI uses the tool location as root, packages a mock fixture and has no npm
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stderr, '');
-  assert.match(cli.stdout, /Cloud staging ready: .*\(54 files\)/);
+  assert.match(cli.stdout, /Cloud staging ready: .*\(62 files\)/);
   assert.deepEqual(tree(f.outputDir).files, SHIPPED);
   assert.deepEqual(snapshot(f.rootDir), before);
   assert.equal(fs.existsSync(path.join(f.outputDir, 'node_modules')), false);

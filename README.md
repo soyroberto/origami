@@ -26,7 +26,9 @@ La versión visual tiene una única definición en `version.js`: **0.9.5**, etiq
 
 El estilo predeterminado **Mosaico** comienza con ocho fotos y divide o compacta algunos bloques para mostrar entre cuatro y seis fotos por fila cuando el espacio y álbum lo permiten. Conserva Single/Duo, alineaciones modulares y la opción A aprobada: una foto por casilla, sin relleno desenfocado y con `cover`, que puede recortar bordes sin deformar. No se añaden sombras, enlaces ni texto permanente a sus fotos. Consulta [reproducción de álbumes](docs/album-playback.md).
 
-El selector añade **Origami, Ken Burns, Paneles deslizantes, Fotos flotantes, Clásico con fundido, Cubo fotográfico 3D y Álbum de recortes**. La elección se recuerda por navegador; no cambia biblioteca ni autenticación. Los siete estilos opcionales admiten una foto, respetan movimiento reducido y conservan el visor de foto entera con metadatos. Las opciones con `contain` muestran la fotografía completa; las de `cover` pueden recortar bordes. Son implementaciones web originales inspiradas, no componentes oficiales de Apple/Microsoft. Consulta [estilos, carga y pruebas](docs/gallery-styles.md).
+El selector ofrece doce estilos. Además de los anteriores, incorpora **Móvil** (Photo Mobile), **Muro** (Photo Wall), **Estampas** (Vintage Prints) y **Teselas** (Shifting Tiles). Teselas es independiente del Mosaico histórico. Paneles deslizantes se rehace con movimiento físico de las fotografías y recomposición coordinada de paneles asimétricos.
+
+La elección se recuerda por navegador; no cambia biblioteca ni autenticación. Los once estilos opcionales admiten una foto, respetan movimiento reducido y conservan el visor de foto entera con metadatos. Las opciones con `contain` muestran la fotografía completa; las de `cover` pueden recortar bordes. Son implementaciones web originales inspiradas en macOS, sin código ni fotografías de Apple. Consulta [estilos, carga y pruebas](docs/gallery-styles.md).
 
 ## Página informativa por URL directa
 

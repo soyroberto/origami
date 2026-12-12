@@ -67,6 +67,14 @@ const BETA_ASSETS = Object.freeze({
   '/effects/cube.css': 'effects/cube.css',
   '/effects/scrapbook.js': 'effects/scrapbook.js',
   '/effects/scrapbook.css': 'effects/scrapbook.css',
+  '/effects/mobile.js': 'effects/mobile.js',
+  '/effects/mobile.css': 'effects/mobile.css',
+  '/effects/wall.js': 'effects/wall.js',
+  '/effects/wall.css': 'effects/wall.css',
+  '/effects/vintage.js': 'effects/vintage.js',
+  '/effects/vintage.css': 'effects/vintage.css',
+  '/effects/tiles.js': 'effects/tiles.js',
+  '/effects/tiles.css': 'effects/tiles.css',
   '/vendor/supabase.js': 'vendor/supabase.js'
 });
 

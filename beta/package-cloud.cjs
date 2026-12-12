@@ -58,6 +58,14 @@ const RUNTIME_FILES = Object.freeze([
   'beta/effects/cube.css',
   'beta/effects/scrapbook.js',
   'beta/effects/scrapbook.css',
+  'beta/effects/mobile.js',
+  'beta/effects/mobile.css',
+  'beta/effects/wall.js',
+  'beta/effects/wall.css',
+  'beta/effects/vintage.js',
+  'beta/effects/vintage.css',
+  'beta/effects/tiles.js',
+  'beta/effects/tiles.css',
   'beta/vendor/supabase.js'
 ]);
 const RUNTIME_DEPENDENCIES = Object.freeze({

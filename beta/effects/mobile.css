@@ -1,0 +1,174 @@
+/* Original photo mobile: connected suspension hierarchy, not floating stickers. */
+.photo-effects.photo-effects--mobile {
+  background: #111316;
+  background-image: radial-gradient(ellipse at 50% 30%, #24272b 0, #17191c 45%, #101114 100%);
+  perspective: var(--mobile-perspective, 1200px);
+  perspective-origin: 50% 28%;
+}
+
+.photo-effects.photo-effects--mobile .mobile-rig,
+.photo-effects.photo-effects--mobile .mobile-arm,
+.photo-effects.photo-effects--mobile .mobile-hanger {
+  position: absolute;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  transform-style: preserve-3d;
+  transform-origin: 0 calc(0px - var(--mobile-wire, 0px));
+  pointer-events: none;
+  animation-duration: var(--mobile-period, 28s);
+  animation-delay: var(--mobile-phase, 0s);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+/* Each node's line ends at its parent's arm endpoint. Rotating around the
+   upper end makes the complete lower branch move as one suspended load. */
+.photo-effects.photo-effects--mobile .mobile-arm::before,
+.photo-effects.photo-effects--mobile .mobile-hanger::before {
+  content: "";
+  position: absolute;
+  left: -0.5px;
+  top: calc(0px - var(--mobile-wire, 0px));
+  width: 1px;
+  height: var(--mobile-wire, 0px);
+  background: rgba(224, 227, 231, 0.48);
+  box-shadow: 1px 0 0 rgba(0, 0, 0, 0.17);
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--mobile .mobile-arm::after {
+  content: "";
+  position: absolute;
+  left: var(--mobile-arm-left, 0px);
+  top: -1px;
+  width: var(--mobile-arm-width, 0px);
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to bottom, #c3c7cb, #737a81);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--mobile .mobile-hanger::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -3px;
+  width: 4px;
+  height: 5px;
+  border: 1px solid #a9afb5;
+  border-radius: 50%;
+  box-sizing: border-box;
+  transform: translateZ(2px);
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--mobile .mobile-arm {
+  animation-name: origami-mobile-arm;
+}
+
+.photo-effects.photo-effects--mobile .mobile-hanger {
+  animation-name: origami-mobile-pendulum;
+}
+
+.photo-effects.photo-effects--mobile .mobile-rig {
+  animation-name: origami-mobile-rig;
+}
+
+.photo-effects.photo-effects--mobile .effect-card.mobile-card {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: #e4e3df;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.25);
+  transform-style: preserve-3d;
+  transform-origin: 50% 0;
+  backface-visibility: hidden;
+  transform: rotateY(0deg);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.photo-effects.photo-effects--mobile .effect-card.mobile-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: inherit;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.photo-effects.photo-effects--mobile .effect-photo.mobile-photo {
+  inset: var(--mobile-mat, 5px);
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  backface-visibility: hidden;
+  transform: translateZ(0.2px);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.photo-effects.photo-effects--mobile .effect-card.mobile-entering {
+  animation: origami-mobile-turn-in var(--effect-transition-duration, 1600ms) cubic-bezier(0.28, 0.65, 0.28, 1) both;
+}
+
+.photo-effects.photo-effects--mobile .effect-card.mobile-leaving {
+  animation: origami-mobile-turn-out var(--effect-transition-duration, 1600ms) cubic-bezier(0.28, 0.65, 0.28, 1) both;
+}
+
+.photo-effects.photo-effects--mobile .effect-card.effect-outgoing,
+.photo-effects.photo-effects--mobile .effect-card.effect-outgoing .effect-photo,
+.photo-effects.photo-effects--mobile .effect-card.mobile-leaving,
+.photo-effects.photo-effects--mobile .effect-card.mobile-leaving .effect-photo {
+  pointer-events: none;
+}
+
+@keyframes origami-mobile-rig {
+  0%, 100% { transform: rotateZ(-1deg) rotateY(-6deg); }
+  50% { transform: rotateZ(1deg) rotateY(6deg); }
+}
+
+@keyframes origami-mobile-arm {
+  0%, 100% { transform: rotateZ(1.2deg) rotateY(4deg); }
+  50% { transform: rotateZ(-1.2deg) rotateY(-4deg); }
+}
+
+@keyframes origami-mobile-pendulum {
+  0%, 100% { transform: rotateZ(-1.5deg) rotateY(-8deg); }
+  50% { transform: rotateZ(1.5deg) rotateY(8deg); }
+}
+
+@keyframes origami-mobile-turn-in {
+  from { transform: rotateY(-90deg) translateZ(1px); }
+  to { transform: rotateY(0deg) translateZ(1px); }
+}
+
+@keyframes origami-mobile-turn-out {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(90deg); }
+}
+
+/* The shared root also pauses every animated branch and pseudo-element.
+   This local fallback keeps standalone use still and immediately readable. */
+@media (prefers-reduced-motion: reduce) {
+  .photo-effects.photo-effects--mobile .mobile-rig,
+  .photo-effects.photo-effects--mobile .mobile-arm,
+  .photo-effects.photo-effects--mobile .mobile-hanger,
+  .photo-effects.photo-effects--mobile .effect-card.mobile-card,
+  .photo-effects.photo-effects--mobile .effect-photo.mobile-photo {
+    animation: none !important;
+    transition: none !important;
+    transform: none;
+    opacity: 1;
+  }
+}
