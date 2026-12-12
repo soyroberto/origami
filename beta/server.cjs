@@ -35,6 +35,18 @@ const ROOT_ASSETS = Object.freeze({
 const BETA_ASSETS = Object.freeze({
   '/': 'index.html',
   '/auth/callback': 'index.html',
+  '/acercade': 'about/acercade.html',
+  '/acercade/acercade.css': 'about/acercade.css',
+  '/acercade/imagenes/01-origami-portada.webp': 'about/imagenes/01-origami-portada.webp',
+  '/acercade/imagenes/02-origami-arquitectura.webp': 'about/imagenes/02-origami-arquitectura.webp',
+  '/acercade/imagenes/03-origami-google-sso.webp': 'about/imagenes/03-origami-google-sso.webp',
+  '/acercade/imagenes/04-origami-microsoft-identidades.webp': 'about/imagenes/04-origami-microsoft-identidades.webp',
+  '/acercade/imagenes/05-origami-sincronizacion.webp': 'about/imagenes/05-origami-sincronizacion.webp',
+  '/acercade/imagenes/06-origami-storage-privado.webp': 'about/imagenes/06-origami-storage-privado.webp',
+  '/acercade/imagenes/07-origami-metadatos.webp': 'about/imagenes/07-origami-metadatos.webp',
+  '/acercade/imagenes/08-origami-geonames.webp': 'about/imagenes/08-origami-geonames.webp',
+  '/acercade/imagenes/09-origami-mosaico-visor.webp': 'about/imagenes/09-origami-mosaico-visor.webp',
+  '/acercade/imagenes/10-origami-entrega-diagnostico.webp': 'about/imagenes/10-origami-entrega-diagnostico.webp',
   '/auth-client.js': 'auth-client.js',
   '/auth.css': 'auth.css',
   '/photo-viewer.js': 'photo-viewer.js',
@@ -254,6 +266,7 @@ function contentType(relative) {
   if (relative.endsWith('.html')) return 'text/html; charset=utf-8';
   if (relative.endsWith('.js')) return 'application/javascript; charset=utf-8';
   if (relative.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (relative.endsWith('.webp')) return 'image/webp';
   if (relative.endsWith('.less')) return 'text/plain; charset=utf-8';
   return 'image/jpeg';
 }
@@ -401,8 +414,8 @@ function createServer(options = {}) {
       const pathname = requestPath(req.url);
       const mutation = req.method === 'POST' && (pathname === '/api/session' || pathname === '/api/logout');
       // A provider's top-level OAuth redirect may carry a foreign Referer.
-      // These two public HTML pages grant nothing; APIs/photos remain restricted.
-      const publicNavigation = req.method === 'GET' && (pathname === '/' || pathname === '/auth/callback');
+      // These public HTML pages grant nothing; APIs/photos remain restricted.
+      const publicNavigation = req.method === 'GET' && (pathname === '/' || pathname === '/auth/callback' || pathname === '/acercade');
       if (!publicNavigation) checkRequestOrigin(req, currentOrigin(), mutation);
       if (!['GET', 'POST'].includes(req.method)) {
         res.setHeader('Allow', pathname === '/api/session' ? 'GET, POST' : pathname === '/api/logout' ? 'POST' : 'GET');
@@ -665,6 +678,10 @@ function createServer(options = {}) {
       diagnostic.phase('asset');
       try { bytes = await literalFile(inRoot ? rootDir : betaDir, relative); }
       catch (_) { throw new RequestError(404, 'not_found'); }
+      if (pathname === '/acercade' || pathname.startsWith('/acercade/')) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      }
       res.writeHead(200, { 'Content-Type': contentType(relative), 'Content-Length': bytes.length });
       res.end(bytes);
     } catch (error) {

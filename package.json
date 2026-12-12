@@ -5,17 +5,20 @@
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "test:package": "python3 -m unittest discover -s tests -p 'test_*.py'",
-    "beta:build": "esbuild node_modules/@supabase/supabase-js/dist/index.mjs --bundle --platform=browser --format=iife --global-name=supabase --outfile=beta/vendor/supabase.js",
+    "beta:build": "npm run about:check && esbuild node_modules/@supabase/supabase-js/dist/index.mjs --bundle --platform=browser --format=iife --global-name=supabase --outfile=beta/vendor/supabase.js",
     "beta": "npm run beta:build && node beta/server.cjs",
     "start": "node beta/server.cjs",
-    "beta:package": "npm run beta:build && node beta/package-cloud.cjs"
+    "beta:package": "npm run beta:build && node beta/package-cloud.cjs",
+    "about:build": "node scripts/build-about.cjs",
+    "about:check": "node scripts/build-about.cjs --check"
   },
   "engines": {
     "node": ">=22.0.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "jsdom": "27.0.1"
+    "jsdom": "27.0.1",
+    "markdown-it": "14.3.3"
   },
   "dependencies": {
     "@azure/identity": "4.14.1",

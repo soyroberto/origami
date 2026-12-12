@@ -28,6 +28,14 @@ El estilo predeterminado **Mosaico** comienza con ocho fotos y divide o compacta
 
 El selector añade **Origami, Ken Burns, Paneles deslizantes, Fotos flotantes, Clásico con fundido, Cubo fotográfico 3D y Álbum de recortes**. La elección se recuerda por navegador; no cambia biblioteca ni autenticación. Los siete estilos opcionales admiten una foto, respetan movimiento reducido y conservan el visor de foto entera con metadatos. Las opciones con `contain` muestran la fotografía completa; las de `cover` pueden recortar bordes. Son implementaciones web originales inspiradas, no componentes oficiales de Apple/Microsoft. Consulta [estilos, carga y pruebas](docs/gallery-styles.md).
 
+## Página informativa por URL directa
+
+https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net/acercade
+
+El artículo completo explica plataformas, Google/Supabase, las tres identidades Microsoft, bibliotecas, sincronización, Storage privado, HEIC, metadatos, lugares, ocho estilos y operación. Incluye las diez ilustraciones del blog como copias WebP a resolución original. No hay enlaces a esta ruta desde la galería o el login; HTML y HTTP declaran `noindex, nofollow, noarchive`. Conocer la URL permite abrir la documentación pública, sin conceder acceso a fotografías.
+
+El Markdown fuente está en `beta/about/acercade.md`; `npm run about:build` regenera el HTML estático y `npm run about:check` comprueba su reproducibilidad. El renderizador es solo de desarrollo y no se instala como dependencia runtime. La Web App incorpora 54 archivos literales; la página, CSS y diez imágenes están permitidos individualmente. No se entrega el Markdown por HTTP ni se añade un servidor genérico de archivos. La página no ejecuta scripts de Auth, fotos, analíticas o reproducción.
+
 ## Desarrollo y paquetes
 
 Con Node22/24 y Python3.11 o posterior:

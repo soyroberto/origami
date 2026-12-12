@@ -33,7 +33,7 @@ No se añade una dependencia ni un servicio cloud. El coste variable de entregar
 
 ## Paquete y pruebas
 
-La whitelist Web App contiene 42 archivos, incluidos 16 recursos visuales nuevos. El servidor solo publica los JS/CSS explícitos; no expone plugins por recorrido de directorios, tests, fixtures, fotos de muestra, JSON privados o el catálogo GeoNames del servidor. El ZIP Function se genera por el procedimiento reproducible, pero esta funcionalidad no requiere desplegarlo.
+La whitelist Web App contiene 54 archivos: los 42 del release de estilos, incluidos 16 recursos visuales nuevos, más el artículo estático `/acercade`, su CSS y diez ilustraciones. El servidor solo publica las rutas explícitas; no expone plugins por recorrido de directorios, tests, fixtures, fotos de muestra, JSON privados o el catálogo GeoNames del servidor. El ZIP Function se genera por el procedimiento reproducible, pero estas funcionalidades no requieren desplegarlo.
 
 Las pruebas unitarias cubren plugins, selector, OAuth intacto, visor, cola, álbumes pequeños, errores/deadlines, cancelación, pausa, movimiento reducido, redimensionado y 200 relevos por estrategia. El arnés Chromium usa la interfaz real con ocho muestras históricas y un SDK simulado exclusivamente en una carpeta externa al paquete. Cubre cinco viewports: 1920×1080, 1024×768, 744×1133, 390×844 y 844×390. Estos tamaños representan pantallas, no una certificación de Safari, iOS o hardware físico. Los resultados de latencia de loopback y del arnés con tiempo virtual no se extrapolan al arranque F1 ni se anuncian como FPS de un dispositivo.
 

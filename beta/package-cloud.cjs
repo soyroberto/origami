@@ -26,6 +26,18 @@ const RUNTIME_FILES = Object.freeze([
   'beta/data/geonames-cities500.json.gz',
   'beta/data/GEONAMES-LICENSE.txt',
   'beta/index.html',
+  'beta/about/acercade.html',
+  'beta/about/acercade.css',
+  'beta/about/imagenes/01-origami-portada.webp',
+  'beta/about/imagenes/02-origami-arquitectura.webp',
+  'beta/about/imagenes/03-origami-google-sso.webp',
+  'beta/about/imagenes/04-origami-microsoft-identidades.webp',
+  'beta/about/imagenes/05-origami-sincronizacion.webp',
+  'beta/about/imagenes/06-origami-storage-privado.webp',
+  'beta/about/imagenes/07-origami-metadatos.webp',
+  'beta/about/imagenes/08-origami-geonames.webp',
+  'beta/about/imagenes/09-origami-mosaico-visor.webp',
+  'beta/about/imagenes/10-origami-entrega-diagnostico.webp',
   'beta/auth-client.js',
   'beta/auth.css',
   'beta/photo-viewer.js',
@@ -233,6 +245,8 @@ function packageCloud({ rootDir = path.join(__dirname, '..'), outputDir } = {}) 
   fs.mkdirSync(path.join(output, 'beta', 'vendor'), { mode: 0o700 });
   fs.mkdirSync(path.join(output, 'beta', 'data'), { mode: 0o700 });
   fs.mkdirSync(path.join(output, 'beta', 'effects'), { mode: 0o700 });
+  fs.mkdirSync(path.join(output, 'beta', 'about'), { mode: 0o700 });
+  fs.mkdirSync(path.join(output, 'beta', 'about', 'imagenes'), { mode: 0o700 });
   for (const { relative, bytes } of files) safeWrite(output, relative, bytes);
   return { outputDir: output, files: files.map(({ relative }) => relative) };
 }

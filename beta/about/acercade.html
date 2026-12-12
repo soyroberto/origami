@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="author" content="Roberto">
+<meta name="description" content="Cómo funciona Origami: ocho estilos, Google y Supabase, OneDrive, Azure, fotografías privadas, metadatos y lugares.">
+<title>Acerca de Origami — Arquitectura y funcionamiento</title>
+<link rel="stylesheet" href="/acercade/acercade.css">
+</head>
+<body id="inicio">
+<a class="skip-link" href="#articulo">Ir al artículo</a>
+<header class="masthead"><span class="brand">ORIGAMI</span><span>Arquitectura y funcionamiento</span></header>
+<main>
+<aside class="route-note" aria-label="Acceso a esta página">Página informativa sin enlaces desde la galería. No concede acceso a las fotografías privadas.</aside>
+<details class="contents"><summary>Contenido del artículo</summary><nav aria-label="Secciones del artículo"><ol><li><a href="#las-plataformas-y-la-responsabilidad-de-cada-una">Las plataformas y la responsabilidad de cada una</a></li>
+<li><a href="#el-servidor-que-permite-que-la-galeria-sea-privada">El servidor que permite que la galería sea privada</a></li>
+<li><a href="#google-y-supabase-iniciar-sesion-no-concede-permiso-para-ver-fotos">Google y Supabase: iniciar sesión no concede permiso para ver fotos</a></li>
+<li><a href="#microsoft-y-entra-id-tres-usos-que-no-deben-mezclarse">Microsoft y Entra ID: tres usos que no deben mezclarse</a></li>
+<li><a href="#una-unica-configuracion-para-incorporar-bibliotecas">Una única configuración para incorporar bibliotecas</a></li>
+<li><a href="#sincronizar-sin-esperar-una-carga-completa">Sincronizar sin esperar una carga completa</a></li>
+<li><a href="#azure-blob-storage-conservar-web-sin-mantener-un-sitio-publico">Azure Blob Storage: conservar $web sin mantener un sitio público</a></li>
+<li><a href="#heic-transformar-una-copia-sin-modificar-el-original">HEIC: transformar una copia sin modificar el original</a></li>
+<li><a href="#metadatos-un-json-por-foto-sin-inventar-informacion">Metadatos: un JSON por foto, sin inventar información</a></li>
+<li><a href="#geonames-convertir-coordenadas-en-un-lugar-sin-enviarlas-fuera">GeoNames: convertir coordenadas en un lugar sin enviarlas fuera</a></li>
+<li><a href="#mosaico-animado-y-visor-dos-formas-diferentes-de-presentar-una-foto">Mosaico animado y visor: dos formas diferentes de presentar una foto</a></li>
+<li><a href="#la-api-publica-de-acceso-y-la-api-privada-de-contenido">La API pública de acceso y la API privada de contenido</a></li>
+<li><a href="#github-paquetes-reproducibles-y-despliegue-selectivo">GitHub, paquetes reproducibles y despliegue selectivo</a></li>
+<li><a href="#observabilidad-sin-convertir-los-logs-en-una-fuga-de-datos">Observabilidad sin convertir los logs en una fuga de datos</a></li>
+<li><a href="#coste-disponibilidad-y-limites-del-diseno-actual">Coste, disponibilidad y límites del diseño actual</a></li>
+<li><a href="#lo-que-queda-para-la-siguiente-etapa">Lo que queda para la siguiente etapa</a></li>
+<li><a href="#codigo-documentacion-y-atribuciones">Código, documentación y atribuciones</a></li></ol></nav></details>
+<article id="articulo" aria-label="Arquitectura de Origami">
+<h1 id="origami-una-galeria-privada-con-azure-onedrive-google-y-supabase"><strong>Origami: una galería privada con Azure, OneDrive, Google y Supabase</strong></h1>
+<p><em>La arquitectura detrás de los ocho estilos de galería: identidad federada, sincronización reanudable, fotos HEIC, metadatos y lugares sin enviar el GPS a un servicio de geocodificación.</em></p>
+<p><strong>Por Roberto · 12 de diciembre de 2026</strong></p>
+<p>Origami convierte mis bibliotecas de OneDrive en una galería animada que solo pueden abrir las personas autorizadas. Los originales permanecen en OneDrive. Azure guarda las copias que necesita la aplicación, mientras Google y Supabase resuelven el acceso de los visitantes.</p>
+<p>La idea empezó con algo visual: llevar al navegador una experiencia inspirada en Shifting Tiles, el protector de pantalla de macOS. Después aparecieron las preguntas que convierten una galería en un producto: ¿cómo incorporar miles de imágenes?, ¿cómo mantener separados los álbumes?, ¿cómo proteger las URLs de las fotos?, ¿de dónde obtener su fecha y ubicación?</p>
+<p>La versión descrita aquí ya funciona en producción temporal en Azure. Google, el catálogo de bibliotecas, los ocho estilos de galería, el visor completo y la resolución de lugares están activos. El acceso de visitantes mediante Microsoft/Entra ID está preparado en el código, pero todavía no está activado ni validado. Esa diferencia importa: Microsoft Graph sí se utiliza hoy para sincronizar OneDrive, y las identidades administradas de Azure también forman parte de la instalación.</p>
+<figure><a class="figure-link" href="/acercade/imagenes/01-origami-portada.webp" aria-label="Ampliar Figura 1. Origami reúne una galería animada, acceso autorizado y bibliotecas de OneDrive. Las escenas de las ilustraciones son ejemplos visuales, no fotografías privadas ni capturas de la aplicación."><img src="/acercade/imagenes/01-origami-portada.webp" alt="Figura 1. Origami reúne una galería animada, acceso autorizado y bibliotecas de OneDrive. Las escenas de las ilustraciones son ejemplos visuales, no fotografías privadas ni capturas de la aplicación." width="2560" height="1440" loading="eager" decoding="async" fetchpriority="high"></a><figcaption>Figura 1. Origami reúne una galería animada, acceso autorizado y bibliotecas de OneDrive. Las escenas de las ilustraciones son ejemplos visuales, no fotografías privadas ni capturas de la aplicación. <a href="/acercade/imagenes/01-origami-portada.webp">Abrir imagen completa</a></figcaption></figure>
+<h2 id="las-plataformas-y-la-responsabilidad-de-cada-una"><strong>Las plataformas y la responsabilidad de cada una</strong></h2>
+<p>Origami tiene dos aplicaciones principales: un servidor web que entrega la galería y un publicador que sincroniza imágenes. No comparten el mismo trabajo ni necesitan los mismos permisos.</p>
+<p><em>Una plataforma como servicio, o PaaS, permite desplegar una aplicación sin administrar directamente el sistema operativo que la hospeda.</em> App Service y Azure Functions cubren esa parte de la solución. <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-hosting-plans" title="Planes y límites de Azure App Service">2</a> <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer" title="Timers nativos de Azure Functions">15</a></p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Elemento</th>
+<th>Responsabilidad en Origami</th>
+<th>Estado actual</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Navegador</td>
+<td>Mostrar el estilo elegido, iniciar el acceso y abrir el visor</td>
+<td>Activo</td>
+</tr>
+<tr>
+<td>HTML, JavaScript, jQuery y LESS</td>
+<td>Interfaz, composición y animaciones</td>
+<td>Activo; conserva componentes del proyecto original</td>
+</tr>
+<tr>
+<td>Azure App Service Linux</td>
+<td>Ejecutar el servidor Node.js y la API privada</td>
+<td>Activo, plan F1 en Australia Southeast, Melbourne</td>
+</tr>
+<tr>
+<td>Supabase Auth</td>
+<td>Integrar proveedores y administrar usuarios y sesiones de identidad</td>
+<td>Activo, proyecto dedicado en Sydney</td>
+</tr>
+<tr>
+<td>Google Identity</td>
+<td>Identificar al visitante con su cuenta Google</td>
+<td>Activo y probado con una sesión real</td>
+</tr>
+<tr>
+<td>Microsoft Entra ID / cuentas Microsoft</td>
+<td>Proveedor adicional para el acceso del visitante</td>
+<td>Preparado, pendiente de activación y aceptación</td>
+</tr>
+<tr>
+<td>Azure Functions</td>
+<td>Ejecutar el publicador de fotografías en Python</td>
+<td>Activo, runtime Python 3.12</td>
+</tr>
+<tr>
+<td>Microsoft Graph y MSAL</td>
+<td>Leer OneDrive mediante la conexión delegada del propietario</td>
+<td>Activo; independiente del login de visitantes</td>
+</tr>
+<tr>
+<td>OneDrive</td>
+<td>Conservar las carpetas y los originales</td>
+<td>Fuente de fotografías</td>
+</tr>
+<tr>
+<td>Azure Blob Storage</td>
+<td>Guardar copias, manifiestos, sidecars y estado privado</td>
+<td>Activo, cuenta <code>saauxfotos</code></td>
+</tr>
+<tr>
+<td>Managed Identity y Azure RBAC</td>
+<td>Autorizar a las aplicaciones Azure frente a Storage</td>
+<td>Activo</td>
+</tr>
+<tr>
+<td>GeoNames</td>
+<td>Aportar el catálogo local de localidades</td>
+<td>Activo, integrado en el servidor</td>
+</tr>
+<tr>
+<td>GitHub y Azure Cloud Shell</td>
+<td>Versionar, empaquetar y desplegar código</td>
+<td>Activo; despliegue controlado</td>
+</tr>
+<tr>
+<td>Azure Monitor y Application Insights</td>
+<td>Observar métricas y ejecuciones</td>
+<td>Activos en la operación; captura detallada web temporal durante diagnóstico</td>
+</tr>
+<tr>
+<td>Manus</td>
+<td>Apoyar el desarrollo, la documentación y las ilustraciones</td>
+<td>Herramienta de trabajo; no participa en la reproducción de fotos</td>
+</tr>
+</tbody>
+</table></div>
+<p>El repositorio es <a href="https://github.com/soyroberto/origami">https://github.com/soyroberto/origami</a>. La funcionalidad de galería descrita corresponde al código promovido a <code>main</code> en el commit <code>1588078c4cdd62bb3a82dc9f6a12b3bf646e7644</code>. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644" title="Código Origami fijado al commit de producción descrito">1</a></p>
+<figure><a class="figure-link" href="/acercade/imagenes/02-origami-arquitectura.webp" aria-label="Ampliar Figura 2. La entrega de fotos, la sincronización y la autenticación son flujos separados. Supabase aparece en dos paneles para explicar sus relaciones; representa el mismo servicio de identidad."><img src="/acercade/imagenes/02-origami-arquitectura.webp" alt="Figura 2. La entrega de fotos, la sincronización y la autenticación son flujos separados. Supabase aparece en dos paneles para explicar sus relaciones; representa el mismo servicio de identidad." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 2. La entrega de fotos, la sincronización y la autenticación son flujos separados. Supabase aparece en dos paneles para explicar sus relaciones; representa el mismo servicio de identidad. <a href="/acercade/imagenes/02-origami-arquitectura.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="dos-recorridos-principales"><strong>Dos recorridos principales</strong></h3>
+<p>El recorrido del visitante es: navegador → acceso con Google/Supabase → validación y autorización en Origami → lectura privada de Blob → foto en pantalla.</p>
+<p>El recorrido del contenido es: carpeta de OneDrive → Microsoft Graph → Azure Function → copia y metadatos en Blob → actualización del manifiesto → nuevas fotos disponibles en la galería.</p>
+<p>Supabase no recibe las fotografías para almacenarlas. Tampoco se utiliza Supabase Storage, Realtime o Edge Functions en este recorrido. Su proyecto incluye PostgreSQL como parte de la plataforma y Auth conserva sus registros de identidad, pero Origami no tiene una tabla propia de fotografías o coordenadas en esa base de datos.</p>
+<p>Los datos del catálogo fotográfico viven en Blob. Las cachés del servidor viven en memoria. La aplicación no utiliza Redis, una base de datos vectorial ni un modelo de IA para identificar lugares.</p>
+<h2 id="el-servidor-que-permite-que-la-galeria-sea-privada"><strong>El servidor que permite que la galería sea privada</strong></h2>
+<p>La Web App ejecuta <code>node beta/server.cjs</code> mediante <code>npm start</code>. El runtime de Azure es Node.js 22 LTS. Aunque el recurso conserva el nombre histórico <code>origami-auth-beta</code> y el código del servidor está en <code>beta/</code>, esa es la aplicación que sirve la producción temporal. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644" title="Código Origami fijado al commit de producción descrito">1</a></p>
+<p>El servidor usa el módulo HTTP nativo de Node.js. No hay Express, Next.js o React en esta implementación. Sirve una lista explícita de HTML, JavaScript y estilos, y mantiene separados los módulos internos que nunca deben convertirse en archivos descargables.</p>
+<p>El HTML de acceso puede ser público: permite presentar los botones de inicio de sesión. Las imágenes, los manifiestos fotográficos y las rutas de metadatos requieren autorización del servidor. Ocultar una galería con JavaScript no protegería sus URLs; por eso la comprobación también existe en cada petición privada.</p>
+<p>Entre los módulos principales están:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Módulo</th>
+<th>Trabajo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auth-client.js</code></td>
+<td>Coordinar OAuth, renovar la sesión de Origami y bloquear o montar la galería</td>
+</tr>
+<tr>
+<td><code>server.cjs</code></td>
+<td>Validar sesiones, aplicar autorización y atender las rutas HTTP</td>
+</tr>
+<tr>
+<td><code>cloud-config.cjs</code></td>
+<td>Validar el origen, el modo Azure y la lista de UUID autorizados</td>
+</tr>
+<tr>
+<td><code>blob-source.cjs</code></td>
+<td>Leer y validar índices, manifiestos, fotos y metadatos mediante Storage</td>
+</tr>
+<tr>
+<td><code>origami-gallery.js</code>, <code>photo-effects.js</code> y <code>effects/</code></td>
+<td>Pliegues Origami y seis estilos opcionales con un motor de reproducción compartido</td>
+</tr>
+<tr>
+<td><code>photo-viewer.js</code></td>
+<td>Abrir la fotografía seleccionada y mostrar sus datos disponibles</td>
+</tr>
+<tr>
+<td><code>place-resolver.cjs</code></td>
+<td>Resolver la localidad aproximada dentro del servidor</td>
+</tr>
+<tr>
+<td><code>diagnostics.cjs</code></td>
+<td>Correlacionar peticiones y registrar fallos con campos controlados</td>
+</tr>
+<tr>
+<td><code>album-queue.js</code>, <code>gallery-layout.js</code>, <code>gallery-player.js</code> y <code>shiftingtiles.js</code></td>
+<td>Selección, composición y reproducción del mosaico</td>
+</tr>
+</tbody>
+</table></div>
+<p>La separación facilita actualizar el visor sin tocar la Function. También permite corregir un lector de metadatos sin cambiar el layout, los timers o las bibliotecas.</p>
+<h2 id="google-y-supabase-iniciar-sesion-no-concede-permiso-para-ver-fotos"><strong>Google y Supabase: iniciar sesión no concede permiso para ver fotos</strong></h2>
+<p><em>La autenticación comprueba quién es una persona. La autorización decide qué puede hacer después.</em> En Origami son dos comprobaciones diferentes.</p>
+<p>Google identifica al visitante. Supabase integra ese proveedor y entrega una sesión asociada a un usuario de su proyecto. Origami recibe esa identidad validada y decide si su UUID está permitido.</p>
+<p><em>OpenID Connect añade identidad a OAuth 2.0. PKCE vincula el inicio del flujo de autorización con el canje del código mediante un verificador.</em> El cliente de Origami configura Supabase con <code>flowType: 'pkce'</code>, persistencia de sesión y renovación automática. <a href="https://developers.google.com/identity/protocols/oauth2/web-server" title="Google OAuth para aplicaciones web">3</a> <a href="https://developers.google.com/identity/openid-connect/openid-connect" title="Google OpenID Connect">4</a></p>
+<figure><a class="figure-link" href="/acercade/imagenes/03-origami-google-sso.webp" aria-label="Ampliar Figura 3. Google verifica la identidad, Supabase administra la sesión y Origami aplica su propia lista de autorización."><img src="/acercade/imagenes/03-origami-google-sso.webp" alt="Figura 3. Google verifica la identidad, Supabase administra la sesión y Origami aplica su propia lista de autorización." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 3. Google verifica la identidad, Supabase administra la sesión y Origami aplica su propia lista de autorización. <a href="/acercade/imagenes/03-origami-google-sso.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="los-pasos-del-acceso-real"><strong>Los pasos del acceso real</strong></h3>
+<ol>
+<li>El visitante elige Google en la página de acceso.</li>
+<li>El SDK de Supabase inicia el flujo OAuth con PKCE.</li>
+<li>Google realiza el acceso y devuelve el resultado al callback del proveedor en Supabase.</li>
+<li>Supabase devuelve al navegador a <code>/auth/callback</code> de Origami; su SDK completa el flujo.</li>
+<li>El cliente envía el access token de Supabase a <code>POST /api/session</code>.</li>
+<li>El servidor consulta <code>supabase.auth.getUser(token)</code> para validar al usuario.</li>
+<li>Origami compara su UUID con <code>ORIGAMI_AUTHORIZED_UUIDS</code>.</li>
+<li>Si la identidad y el permiso son válidos, la galería puede obtener sus imágenes privadas.</li>
+</ol>
+<p>El servidor no concede permiso simplemente porque el navegador le entregue un objeto de usuario o porque un JWT pueda decodificarse. Primero obtiene una respuesta válida de Supabase. Después comprueba que el sujeto y la expiración del token coincidan con esa identidad. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644" title="Código Origami fijado al commit de producción descrito">1</a> <a href="https://supabase.com/docs/guides/auth/server-side/creating-a-client" title="Validación de sesiones en Supabase">5</a></p>
+<p>Un visitante identificado pero no autorizado ve el estado de permiso pendiente. Conocer el correo del propietario no basta. La lista cloud contiene UUID de Supabase, no direcciones de correo.</p>
+<h3 id="los-dos-callbacks-que-suelen-confundirse"><strong>Los dos callbacks que suelen confundirse</strong></h3>
+<p>El callback que registra el cliente OAuth de Google es el endpoint del proveedor en Supabase. Su forma es <code>https://&lt;proyecto&gt;.supabase.co/auth/v1/callback</code>.</p>
+<p>El callback que Supabase permite para regresar a nuestra aplicación es el de Origami. En la producción temporal actual es:</p>
+<p><a href="https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net/auth/callback">https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net/auth/callback</a></p>
+<p>Son URLs distintas y cumplen funciones distintas. Google exige que la URI de redirección coincida exactamente con la registrada. También deben mantenerse alineados el origen de la aplicación y las URLs autorizadas por Supabase. <a href="https://developers.google.com/identity/protocols/oauth2/web-server" title="Google OAuth para aplicaciones web">3</a> <a href="https://supabase.com/docs/guides/auth/social-sign-in/auth-google" title="Proveedor Google en Supabase Auth">6</a></p>
+<p>La integración utiliza los scopes básicos de identidad: <code>openid</code>, correo y perfil. No necesita acceso a Google Drive o Google Photos. Las fotos de esta aplicación vienen de OneDrive, no de la cuenta Google de quien entra.</p>
+<p>El Client ID y el Client Secret del proveedor se configuran en Supabase. La Web App utiliza la URL del proyecto y su clave publicable; no envía una clave <code>service_role</code> al navegador. <em>Una clave publicable identifica el proyecto, pero no constituye un permiso para ver la galería.</em> La autorización sigue estando en el servidor de Origami. <a href="https://supabase.com/docs/guides/getting-started/api-keys" title="Claves API de Supabase">7</a></p>
+<h3 id="la-cookie-de-origami-y-la-sesion-de-supabase"><strong>La cookie de Origami y la sesión de Supabase</strong></h3>
+<p>La sesión del SDK de Supabase y la sesión propia del servidor son capas diferentes. El SDK conserva y renueva su sesión en el almacenamiento del navegador. Por tanto, sería incorrecto afirmar que no hay tokens de identidad en el cliente.</p>
+<p>Para las peticiones privadas, Node.js crea un identificador aleatorio opaco y lo entrega en una cookie con <code>HttpOnly</code>, <code>Secure</code> y <code>SameSite=Strict</code>. El access token asociado se conserva en la sesión del servidor; la cookie no contiene ese token.</p>
+<p>El servidor limita sus sesiones en memoria a 64. Revalida la identidad tras una caché breve de 15 segundos y sigue comprobando el UUID autorizado. El cliente sincroniza su sesión con Origami cada 30 segundos. Un reinicio del proceso elimina las sesiones locales del servidor; una recarga puede reconstruirlas a partir de la sesión válida de Supabase.</p>
+<p>Al cerrar sesión, se invalida la sesión de Origami, se cierra localmente la del SDK y se oculta la galería. Eso no significa cerrar la sesión global de Google en todas las aplicaciones del visitante.</p>
+<h2 id="microsoft-y-entra-id-tres-usos-que-no-deben-mezclarse"><strong>Microsoft y Entra ID: tres usos que no deben mezclarse</strong></h2>
+<p>La palabra Microsoft aparece en varias partes del producto, pero no representa una sola integración.</p>
+<p>El primer uso es el <strong>futuro login del visitante</strong>. El segundo es la <strong>conexión del propietario con OneDrive</strong>. El tercero es la <strong>identidad de las aplicaciones Azure cuando acceden a Storage</strong>.</p>
+<figure><a class="figure-link" href="/acercade/imagenes/04-origami-microsoft-identidades.webp" aria-label="Ampliar Figura 4. El login Microsoft de visitantes sigue pendiente. La conexión Microsoft Graph del publicador ya funciona y utiliza un registro independiente."><img src="/acercade/imagenes/04-origami-microsoft-identidades.webp" alt="Figura 4. El login Microsoft de visitantes sigue pendiente. La conexión Microsoft Graph del publicador ya funciona y utiliza un registro independiente." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 4. El login Microsoft de visitantes sigue pendiente. La conexión Microsoft Graph del publicador ya funciona y utiliza un registro independiente. <a href="/acercade/imagenes/04-origami-microsoft-identidades.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="1-login-microsoft-del-visitante-preparado-no-activado"><strong>1. Login Microsoft del visitante: preparado, no activado</strong></h3>
+<p>El cliente de Origami admite <code>provider: 'azure'</code> y solicita el scope <code>email</code>. Supabase documenta este proveedor social para Microsoft. El diseño contempla cuentas organizacionales de Entra ID y cuentas personales Microsoft, incluidas las antiguas cuentas Hotmail. <a href="https://supabase.com/docs/guides/auth/social-sign-in/auth-azure" title="Proveedor Azure y Microsoft en Supabase Auth">8</a> <a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-supported-account-types" title="Audiencias de cuentas Microsoft">9</a></p>
+<p>Para habilitarlo hay que configurar un registro de aplicación destinado al login de la galería. Su audiencia debe admitir los tipos de cuenta elegidos. En el diseño combinado se prevé el endpoint <code>common</code>, junto con la audiencia correspondiente; configurar solo ese endpoint no sustituye la configuración del registro.</p>
+<p>El callback del proveedor sería el de Supabase, no una ruta de Microsoft Graph. El Client ID y el secreto irían al proveedor Azure de Supabase. También habría que revisar las claims de correo recomendadas por su guía, incluidas <code>email</code> y <code>xms_edov</code>.</p>
+<p><code>xms_edov</code> aporta información sobre la verificación del propietario del dominio del correo. No es una autorización para ver fotos ni una clave de usuario. Microsoft advierte que el correo es mutable y no debe usarse como criterio de autorización. Origami conserva su comprobación por UUID. <a href="https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference" title="Claims opcionales de Microsoft">10</a></p>
+<p>Este recorrido necesita una prueba real antes de considerarse activo: acceso con la cuenta elegida, retorno correcto, UUID observado, permiso explícito y comprobación de las rutas privadas. El código preparado o el botón de Microsoft no certifican esa aceptación.</p>
+<p>Si una dirección existe como cuenta organizacional y como cuenta personal Microsoft, son identidades distintas. Supabase puede vincular identidades según sus reglas de correo verificado; no se debe asumir que dos accesos siempre producirán el mismo UUID. <a href="https://supabase.com/docs/guides/auth/auth-identity-linking" title="Vinculación de identidades en Supabase">11</a></p>
+<h3 id="2-microsoft-graph-conexion-activa-del-propietario"><strong>2. Microsoft Graph: conexión activa del propietario</strong></h3>
+<p>El publicador utiliza MSAL, la biblioteca de autenticación de Microsoft. Su implementación es un cliente público conectado mediante Device Code, con una cuenta Microsoft personal. La autoridad del código es <code>consumers</code>. No utiliza el futuro secreto del login social de visitantes.</p>
+<p>El permiso delegado es <code>Files.Read</code>: permite leer archivos en nombre del usuario conectado. MSAL administra también los scopes reservados de identidad y acceso sin conexión que necesita el flujo. La renovación silenciosa usa su caché privada; si la conexión requiere reautorización, el publicador no inventa otra identidad ni amplía permisos. <a href="https://learn.microsoft.com/en-us/graph/permissions-reference" title="Permisos de Microsoft Graph">12</a></p>
+<p><code>Files.Read</code> es un permiso de lectura de los archivos del usuario, no un permiso limitado por Microsoft a las carpetas del JSON. El código de Origami añade la restricción de alcance: valida la raíz configurada, la pertenencia del elemento y su versión antes y después de descargarlo.</p>
+<p>El visitante nunca recibe los tokens Microsoft Graph del propietario. Iniciar sesión con Google o Microsoft en la galería no concede acceso a OneDrive ni conecta otro OneDrive al publicador.</p>
+<h3 id="3-managed-identity-identidad-de-servicio-no-del-visitante"><strong>3. Managed Identity: identidad de servicio, no del visitante</strong></h3>
+<p><em>Una identidad administrada es una identidad de aplicación gestionada por Azure, que evita provisionar y rotar un secreto para acceder a recursos compatibles.</em> Está respaldada por Entra ID. Por eso Entra ya participa en la infraestructura, aunque su login social para visitantes siga pendiente. <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity" title="Managed Identity en App Service y Functions">13</a></p>
+<p>La Web App utiliza esa identidad para obtener acceso a Blob. Azure RBAC determina qué operaciones puede realizar. Su rol de lectura está limitado al contenedor de contenido, no al estado privado del publicador.</p>
+<p>La Function también utiliza identidad administrada para sus operaciones Storage en runtime. La conexión a Microsoft Graph sigue siendo delegada: Managed Identity no reemplaza la autorización del propietario de OneDrive.</p>
+<p>En este producto, “SSO” describe el acceso federado con cuentas existentes. No se está utilizando SAML empresarial, un tenant B2C propio ni el SSO administrativo del dashboard de Supabase.</p>
+<h2 id="una-unica-configuracion-para-incorporar-bibliotecas"><strong>Una única configuración para incorporar bibliotecas</strong></h2>
+<p>La lista editable está en <code>ONEDRIVE_LIBRARIES</code>, dentro de la Azure Function. La Web App no necesita una segunda copia manual.</p>
+<p>Este es un ejemplo de configuración, no una exportación de los valores privados de producción:</p>
+<pre><code class="language-json">[
+  {
+    &quot;id&quot;: &quot;spotify&quot;,
+    &quot;path&quot;: &quot;Musica/Spotify&quot;,
+    &quot;recursive&quot;: true,
+    &quot;enabled&quot;: true
+  },
+  {
+    &quot;id&quot;: &quot;vacaciones&quot;,
+    &quot;path&quot;: &quot;Fotos/Vacaciones&quot;,
+    &quot;recursive&quot;: true,
+    &quot;enabled&quot;: true
+  }
+]
+</code></pre>
+<p><code>id</code> identifica la biblioteca y su prefijo en Azure. <code>path</code> es la ruta relativa a la raíz del OneDrive conectado. <code>recursive</code> decide si se recorren descendientes y <code>enabled</code> decide si la biblioteca participa.</p>
+<p>Se admiten hasta veinte bibliotecas, con IDs únicos de uno a 48 caracteres en minúsculas, números, guion o guion bajo. No se deben reutilizar IDs para cambiar arbitrariamente de cuenta o carpeta: el estado reanudable está asociado a esa identidad de biblioteca. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher" title="Código del publicador OneDrive">14</a></p>
+<p>La Function genera <code>photos/onedrive/libraries.json</code>. El archivo contiene solo los IDs habilitados y su versión de contrato, no las rutas OneDrive ni credenciales:</p>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;libraries&quot;: [&quot;spotify&quot;, &quot;vacaciones&quot;]
+}
+</code></pre>
+<p>La Web App lee ese índice y actualiza el selector. <code>ORIGAMI_LIBRARIES</code> fue retirada: el índice generado y su caché son derivados, no otras configuraciones que el propietario tenga que editar.</p>
+<p>Guardar la variable no sincroniza archivos instantáneamente. Debe ejecutarse la Function. Que un ID aparezca en el menú tampoco significa que su carga completa haya terminado.</p>
+<p>El índice tiene una caché de 60 segundos y el cliente revisa su sesión cada 30 segundos. En una página abierta puede haber un retraso aproximado de hasta 90 segundos desde la publicación del índice, además de la latencia. Si la biblioteca elegida desaparece, la galería se bloquea y permite seleccionar otra; no cambia silenciosamente a un álbum diferente.</p>
+<h2 id="sincronizar-sin-esperar-una-carga-completa"><strong>Sincronizar sin esperar una carga completa</strong></h2>
+<p>El publicador es una Azure Function con dos timers nativos. <code>OneDrivePublisher</code> inicia reconciliaciones y <code>OneDriveContinuation</code> continúa el trabajo pendiente. No hay un bot de Manus ejecutando la sincronización cada hora. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher" title="Código del publicador OneDrive">14</a> <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer" title="Timers nativos de Azure Functions">15</a></p>
+<p><em>Una reconciliación vuelve a recorrer el origen y determina qué contenido debe conservarse o actualizarse. Un checkpoint guarda el progreso para que una ejecución posterior continúe desde un estado conocido.</em></p>
+<figure><a class="figure-link" href="/acercade/imagenes/05-origami-sincronizacion.webp" aria-label="Ampliar Figura 5. El publicador recorre, valida y publica por lotes. Los metadatos HEIC se conservan en un JSON separado; no se incrustan de nuevo en el JPEG convertido."><img src="/acercade/imagenes/05-origami-sincronizacion.webp" alt="Figura 5. El publicador recorre, valida y publica por lotes. Los metadatos HEIC se conservan en un JSON separado; no se incrustan de nuevo en el JPEG convertido." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 5. El publicador recorre, valida y publica por lotes. Los metadatos HEIC se conservan en un JSON separado; no se incrustan de nuevo en el JPEG convertido. <a href="/acercade/imagenes/05-origami-sincronizacion.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="los-horarios-y-las-guardias"><strong>Los horarios y las guardias</strong></h3>
+<p>La programación configurada es:</p>
+<pre><code class="language-text">ONEDRIVE_SYNC_SCHEDULE=0 0 * * * *
+ONEDRIVE_CONTINUATION_SCHEDULE=30 */5 * * * *
+</code></pre>
+<p>El timer de reconciliación corre cada hora UTC. La continuación corre cada cinco minutos, en el segundo 30. El desfase reduce la competencia entre ambos al comienzo de una hora.</p>
+<p>Cada invocación trabaja una biblioteca disponible y el coordinador rota los turnos. La reconciliación horaria no reinicia una carga que sigue en curso. Las bibliotecas nuevas pueden incorporarse sin modificar código ni volver a desplegar.</p>
+<p><code>ONEDRIVE_SYNC_ENABLED=false</code> detiene ambos timers antes de iniciar trabajo de sincronización, consultas Graph o escrituras del publicador. Conserva las copias existentes. La bandera por biblioteca <code>enabled:false</code> detiene su trabajo y la excluye del índice habilitado, pero no borra sus blobs ni sus checkpoints.</p>
+<h3 id="el-recorrido-y-la-publicacion"><strong>El recorrido y la publicación</strong></h3>
+<p>El motor primero completa un scan durable de la biblioteca. Después verifica los candidatos y publica lotes. “Progresivo” significa que no espera a copiar toda la colección antes de ofrecer imágenes; no significa que cada archivo sea visible inmediatamente al guardar el JSON.</p>
+<p>Para cada candidato se comprueban formato, tamaño, versión y pertenencia. El recorrido recursivo se limita a la raíz elegida; no sigue elementos remotos o compartidos ni permite escapar hacia otra carpeta.</p>
+<p>Una lease primaria serializa las escrituras y la renovación de credenciales. <em>Una lease es un bloqueo temporal de Storage que permite coordinar quién puede modificar el estado.</em> El motor guarda intenciones y completions verificadas antes de ampliar el manifiesto visible.</p>
+<p>Si una ejecución termina por presupuesto de tiempo, el estado queda para una continuación. Si falla una lectura o una publicación, se conserva la última galería confirmada. Un estado <code>deferred</code> puede representar trabajo pendiente normal; no equivale por sí solo a una carga fallida.</p>
+<h3 id="los-limites-son-parte-del-funcionamiento"><strong>Los límites son parte del funcionamiento</strong></h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Función</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ONEDRIVE_BATCH_SIZE</code></td>
+<td>Limitar candidatos por lote; el modo progresivo se acota a 64</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_RUN_SECONDS</code></td>
+<td>Presupuesto de ejecución, hasta 180 segundos, con reserva para guardar estado</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_MAX_ITEMS</code></td>
+<td>Acotar entradas por biblioteca, hasta 100.000</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_MAX_PAGES</code></td>
+<td>Acotar páginas del recorrido, hasta 500</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_PROGRESSIVE_PUBLISH</code></td>
+<td>Habilitar la publicación de lotes confirmados</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_SKIP_INVALID</code></td>
+<td>Omitir ciertos archivos inválidos sin disfrazar fallos de autenticación o Storage</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_RETAIN_INITIAL</code></td>
+<td>Conservar la captura inicial definida por biblioteca</td>
+</tr>
+<tr>
+<td><code>ONEDRIVE_METADATA_ENABLED</code></td>
+<td>Habilitar extracción y escritura de metadatos</td>
+</tr>
+</tbody>
+</table></div>
+<p>El timeout del host está configurado en cuatro minutos. El publicador reserva margen antes de alcanzarlo. Los límites evitan convertir un álbum grande en una ejecución ilimitada.</p>
+<h3 id="el-estado-que-nunca-llega-al-navegador"><strong>El estado que nunca llega al navegador</strong></h3>
+<p>El contenedor privado <code>onedrive-state</code> contiene <code>publisher-state.json</code>, el coordinador y los checkpoints de biblioteca. También conserva la caché serializada de MSAL y los registros de trabajo.</p>
+<p>La caché contiene material sensible. No debe publicarse en Git, adjuntarse a un artículo ni copiarse dentro de un ZIP de despliegue. La Web App no tiene acceso a ese contenedor y no existe una ruta HTTP administrativa para descargarlo.</p>
+<p>Las copias de distintas bibliotecas no se mezclan. Dos archivos de contenido idéntico pueden tener rutas distintas: esta solución no hace deduplicación visual ni comparación de contenido entre álbumes.</p>
+<h2 id="azure-blob-storage-conservar-web-sin-mantener-un-sitio-publico"><strong>Azure Blob Storage: conservar <code>$web</code> sin mantener un sitio público</strong></h2>
+<p>La cuenta <code>saauxfotos</code> conserva dos áreas con responsabilidades diferentes:</p>
+<pre><code class="language-text">saauxfotos
+├── $web
+│   └── photos/onedrive
+│       ├── libraries.json
+│       ├── spotify
+│       │   ├── &lt;hash&gt;.jpg
+│       │   ├── gallery.json
+│       │   └── metadata/&lt;hash&gt;.jpg.json
+│       └── vacaciones
+│           ├── &lt;hash&gt;.jpg
+│           ├── gallery.json
+│           └── metadata/&lt;hash&gt;.jpg.json
+└── onedrive-state
+    ├── publisher-state.json
+    ├── publisher-coordinator.json
+    └── checkpoints y registros privados de trabajo
+</code></pre>
+<p><em>Un manifiesto es un JSON que enumera las imágenes válidas de una biblioteca. Un sidecar es un archivo auxiliar asociado a una imagen concreta.</em> La lista de imágenes vive en <code>gallery.json</code>; el índice de bibliotecas vive en <code>libraries.json</code>.</p>
+<p>Los nombres de las copias son opacos. El hash de la ruta se deriva del ID de biblioteca, ID del elemento y versión. No reproduce el nombre original de la foto ni es, por sí solo, un hash de sus bytes. El journal utiliza hashes de contenido para otras verificaciones de integridad.</p>
+<figure><a class="figure-link" href="/acercade/imagenes/06-origami-storage-privado.webp" aria-label="Ampliar Figura 6. La Web App puede leer contenido con su identidad administrada; un cliente anónimo no obtiene las fotos. El publicador conserva por separado sus permisos de escritura y su estado privado."><img src="/acercade/imagenes/06-origami-storage-privado.webp" alt="Figura 6. La Web App puede leer contenido con su identidad administrada; un cliente anónimo no obtiene las fotos. El publicador conserva por separado sus permisos de escritura y su estado privado." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 6. La Web App puede leer contenido con su identidad administrada; un cliente anónimo no obtiene las fotos. El publicador conserva por separado sus permisos de escritura y su estado privado. <a href="/acercade/imagenes/06-origami-storage-privado.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="la-diferencia-entre-el-endpoint-blob-y-static-website"><strong>La diferencia entre el endpoint Blob y Static Website</strong></h3>
+<p>La versión inicial se servía como sitio estático desde Storage. Ahí apareció una distinción importante: prohibir acceso anónimo al contenedor o establecer <code>allowBlobPublicAccess=false</code> no protege automáticamente el endpoint de Static Website.</p>
+<p>Microsoft documenta que ese endpoint sirve los archivos de <code>$web</code> mediante lectura anónima. Cambiar el nivel de acceso del contenedor afecta al endpoint Blob, pero no añade autenticación al sitio estático. <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website" title="Static Website y acceso anónimo de Storage">16</a></p>
+<p>La solución fue mover la entrega de la aplicación a App Service y deshabilitar Static Website. En esta instalación, <code>$web</code> quedó sin acceso público y la cuenta conserva <code>allowBlobPublicAccess=false</code>. El contenedor no se borró y el sincronizador mantiene su destino.</p>
+<p>No fue necesario mover las fotos a otra cuenta ni reconstruir la sincronización. El nombre <code>$web</code> es histórico; con Static Website deshabilitado y acceso anónimo bloqueado, la aplicación puede usar sus blobs de forma autenticada.</p>
+<p>También hay que revisar cualquier dominio, proxy o caché anterior que pudiera seguir entregando imágenes. Cerrar el origen no retira copias que otras personas ya descargaron. Y ocultar el GPS en el visor no protegería los sidecars si se reabriera el sitio estático.</p>
+<h3 id="permisos-y-controles-de-la-web-app"><strong>Permisos y controles de la Web App</strong></h3>
+<p>La identidad de la Web App tiene <code>Storage Blob Data Reader</code> sobre el contenedor de contenido. Lee, pero no publica ni limpia fotografías. Los permisos de escritura del publicador y los del almacenamiento host de Functions son responsabilidades distintas; no se debe reutilizar un rol de lectura para todos los componentes. <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity" title="Managed Identity en App Service y Functions">13</a> <a href="https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage" title="Roles de acceso a Azure Storage">17</a></p>
+<p>Antes de entregar una foto, Origami comprueba la sesión, el UUID, la biblioteca habilitada y la pertenencia de la ruta a su manifiesto. Revalida los controles antes del primer byte y durante el streaming.</p>
+<p>Las respuestas privadas usan <code>Cache-Control: no-store</code>. No hay redirección a una URL Blob pública, ni SAS o claves de Storage entregadas al navegador. El servidor aplica límites de 50 MiB por imagen, doce lecturas concurrentes y un plazo de veinte segundos para las peticiones de fotos.</p>
+<p>El pequeño índice de IDs de bibliotecas puede consultarse para construir la interfaz. Esos IDs no son secretos ni permisos. Conocer un nombre de álbum o adivinar una ruta no autoriza a leer su contenido.</p>
+<h2 id="heic-transformar-una-copia-sin-modificar-el-original"><strong>HEIC: transformar una copia sin modificar el original</strong></h2>
+<p>Las fotografías del iPhone introdujeron otra necesidad: el navegador no debía depender de soporte HEIC. El publicador admite <code>.heic</code> y <code>.heif</code> y genera una copia JPEG de la imagen principal con Pillow y <code>pillow-heif</code>. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher/image_conversion.py" title="Conversión HEIC y validación de imágenes">18</a></p>
+<p>La conversión conserva resolución y orientación, sin redimensionar ni recortar. Usa calidad JPEG 95, sin submuestreo de color, y conserva el perfil ICC cuando existe. Los originales permanecen intactos en OneDrive.</p>
+<p>JPEG utiliza compresión con pérdida y no preserva necesariamente HDR. La copia no incluye vídeo, profundidad o imágenes auxiliares. El convertidor elimina EXIF, GPS y XMP del JPEG resultante; por eso la extracción de metadatos debe ocurrir <strong>antes</strong> de convertir.</p>
+<p>Los formatos compatibles que no necesitan conversión se copian byte a byte. Por ello pueden conservar metadatos incrustados en sus propios bytes, además del sidecar. La privacidad debe cubrir la imagen completa y sus archivos auxiliares.</p>
+<p>Los límites HEIC son 50 MiB de entrada/salida y 60 millones de píxeles. Los archivos sin cambios se reutilizan; una reconciliación no convierte automáticamente toda la biblioteca cada hora.</p>
+<p>Los archivos sin extensión no se incorporan por inferencia. Si el propietario los renombra fuera de Origami con una extensión válida, podrán aparecer en un recorrido posterior. El publicador no renombra ni escribe archivos en OneDrive.</p>
+<h2 id="metadatos-un-json-por-foto-sin-inventar-informacion"><strong>Metadatos: un JSON por foto, sin inventar información</strong></h2>
+<p>La Function escribe un sidecar en el mismo prefijo de biblioteca:</p>
+<pre><code class="language-text">$web/photos/onedrive/&lt;biblioteca&gt;/metadata/&lt;hash&gt;.&lt;ext&gt;.json
+</code></pre>
+<p>La asociación exacta está en <code>photoPath</code>. El registro contiene fecha de captura, coordenadas cuando existen y la fecha técnica de extracción. No necesita una tabla nueva en PostgreSQL. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/photo-metadata.schema.json" title="Contrato v1 de metadatos fotográficos">19</a></p>
+<figure><a class="figure-link" href="/acercade/imagenes/07-origami-metadatos.webp" aria-label="Ampliar Figura 7. El publicador escribe el sidecar; la API web lo lee y valida. Un registro válido sin fecha o GPS es distinto de un sidecar ausente."><img src="/acercade/imagenes/07-origami-metadatos.webp" alt="Figura 7. El publicador escribe el sidecar; la API web lo lee y valida. Un registro válido sin fecha o GPS es distinto de un sidecar ausente." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 7. El publicador escribe el sidecar; la API web lo lee y valida. Un registro válido sin fecha o GPS es distinto de un sidecar ausente. <a href="/acercade/imagenes/07-origami-metadatos.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="de-donde-salen-la-fecha-y-las-coordenadas"><strong>De dónde salen la fecha y las coordenadas</strong></h3>
+<p>El extractor busca <code>DateTimeOriginal</code>, <code>OffsetTimeOriginal</code>, <code>SubSecTimeOriginal</code> y GPS en el original. Si faltan datos válidos, puede utilizar <code>photo.takenDateTime</code> o <code>location</code> de Microsoft Graph. No sustituye la captura por la fecha de subida o modificación. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/photo-metadata.schema.json" title="Contrato v1 de metadatos fotográficos">19</a></p>
+<p>Conserva la precisión disponible: fecha, minuto o segundo. Puede mantener hasta nueve dígitos de fracción. Si no conoce la zona horaria, guarda <code>null</code>; no supone que la foto se tomó en la zona del navegador ni la convierte arbitrariamente.</p>
+<p>Este ejemplo es sintético. La ruta, fecha y coordenadas no corresponden a una fotografía privada:</p>
+<pre><code class="language-json">{
+  &quot;version&quot;: 1,
+  &quot;photoPath&quot;: &quot;photos/onedrive/vacaciones/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg&quot;,
+  &quot;capture&quot;: {
+    &quot;value&quot;: &quot;2026-11-08T14:35:22.123&quot;,
+    &quot;precision&quot;: &quot;second&quot;,
+    &quot;utcOffsetMinutes&quot;: -360,
+    &quot;source&quot;: &quot;exif&quot;
+  },
+  &quot;location&quot;: {
+    &quot;latitude&quot;: 19.4326,
+    &quot;longitude&quot;: -99.1332,
+    &quot;source&quot;: &quot;exif&quot;
+  },
+  &quot;place&quot;: null,
+  &quot;extractedAt&quot;: &quot;2026-12-07T05:31:53Z&quot;
+}
+</code></pre>
+<p><code>capture</code> representa la toma; <code>extractedAt</code> representa cuándo el sistema produjo el registro. El visor nunca usa <code>extractedAt</code> como sustituto de la fecha de captura.</p>
+<p><code>place</code> sigue siendo <code>null</code> en el contrato v1. El nombre legible se calcula en otra ruta sin reescribir el sidecar.</p>
+<h3 id="recuperar-metadatos-de-copias-existentes"><strong>Recuperar metadatos de copias existentes</strong></h3>
+<p>Si la imagen ya está publicada pero falta su JSON, el sincronizador puede revisar primero las facetas Graph. Cuando contienen fecha y GPS válidos, evita descargar otra vez todo el original. Si falta información, puede leer el original para extraer EXIF, sin reconvertir ni volver a subir la imagen ya copiada.</p>
+<p>La recuperación es incremental. No reinicia checkpoints ni obliga a completar todos los sidecars en una ejecución. Puede consumir lecturas y transferencia adicional de OneDrive.</p>
+<p><code>ONEDRIVE_METADATA_ENABLED</code> controla las escrituras de metadatos. Debe habilitarse después de cerrar las vías públicas. Desactivarlo detiene nuevas escrituras, pero no borra los JSON existentes. <code>ONEDRIVE_SYNC_ENABLED=false</code> conserva su guardia general aunque la bandera de metadatos sea verdadera.</p>
+<h3 id="tres-respuestas-que-deben-conservar-significados-distintos"><strong>Tres respuestas que deben conservar significados distintos</strong></h3>
+<p>La ruta es <code>GET /api/photos/&lt;biblioteca&gt;/&lt;foto&gt;/metadata</code>.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Situación</th>
+<th>Respuesta</th>
+<th>Significado para la interfaz</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sidecar válido</td>
+<td><code>200</code>, <code>status: ready</code></td>
+<td>Mostrar los datos disponibles; los campos <code>null</code> son válidos</td>
+</tr>
+<tr>
+<td>Ausencia exacta del blob de metadatos</td>
+<td><code>200</code>, <code>status: pending</code>, <code>data: null</code></td>
+<td>Mantener la imagen completa y avisar que faltan sus datos</td>
+</tr>
+<tr>
+<td>JSON corrupto, contenedor ausente o fallo de lectura</td>
+<td><code>503</code> saneado</td>
+<td>Mostrar un problema de disponibilidad, sin fingir ausencia normal</td>
+</tr>
+<tr>
+<td>Sin sesión</td>
+<td><code>401</code></td>
+<td>No devolver información de la foto</td>
+</tr>
+<tr>
+<td>UUID no autorizado</td>
+<td><code>403</code></td>
+<td>Denegar acceso</td>
+</tr>
+<tr>
+<td>Biblioteca o foto fuera del catálogo permitido</td>
+<td><code>404</code></td>
+<td>No entregar el registro</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>pending</code> no certifica que haya una extracción ejecutándose en ese momento. Solo identifica la ausencia del sidecar. Un registro <code>ready</code> puede tener <code>capture</code> y <code>location</code> en <code>null</code>: el archivo existe, pero la fuente no aportó esos datos.</p>
+<p>Los registros están limitados a 4 KiB. El lector valida claves, calendario, coordenadas y asociación con la imagen. La caché por biblioteca tiene hasta 64 entradas, con TTL positivo de 30 segundos y negativo de cinco segundos; el plazo de lectura es de cinco segundos.</p>
+<h2 id="geonames-convertir-coordenadas-en-un-lugar-sin-enviarlas-fuera"><strong>GeoNames: convertir coordenadas en un lugar sin enviarlas fuera</strong></h2>
+<p>Una coordenada válida no es todavía una etiqueta útil. Para resolverla, Origami utiliza una instantánea local de GeoNames dentro de la Web App. <a href="https://download.geonames.org/export/dump/readme.txt" title="Datos y licencia GeoNames">20</a></p>
+<p><em>La geocodificación inversa convierte coordenadas en una descripción de lugar. En Origami se implementa como búsqueda de la localidad poblada más cercana, no como búsqueda de una dirección postal.</em></p>
+<figure><a class="figure-link" href="/acercade/imagenes/08-origami-geonames.webp" aria-label="Ampliar Figura 8. La resolución ocurre dentro de App Service. La distancia dibujada es ilustrativa; el catálogo de Origami es una instantánea empaquetada, no una suscripción de mapas actualizada automáticamente."><img src="/acercade/imagenes/08-origami-geonames.webp" alt="Figura 8. La resolución ocurre dentro de App Service. La distancia dibujada es ilustrativa; el catálogo de Origami es una instantánea empaquetada, no una suscripción de mapas actualizada automáticamente." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 8. La resolución ocurre dentro de App Service. La distancia dibujada es ilustrativa; el catálogo de Origami es una instantánea empaquetada, no una suscripción de mapas actualizada automáticamente. <a href="/acercade/imagenes/08-origami-geonames.webp">Abrir imagen completa</a></figcaption></figure>
+<p>El paquete contiene <code>geonames-cities500.json.gz</code>, con 237.763 localidades en la instantánea incluida. <code>cities500</code> no significa “las 500 ciudades más grandes”: GeoNames lo define como localidades con población superior a 500 o determinadas sedes administrativas.</p>
+<p>El catálogo ocupa aproximadamente 4,36 MB comprimido. Se carga bajo demanda y el servidor construye un índice esférico para buscar proximidad. Hay una caché LRU de 256 coordenadas exactas. <em>Una caché LRU descarta las entradas menos utilizadas recientemente cuando alcanza su límite.</em></p>
+<p>La ruta <code>GET /api/photos/&lt;biblioteca&gt;/&lt;foto&gt;/place</code> toma el GPS del sidecar autorizado. No acepta coordenadas libres de una query string. Mantiene los controles de sesión, UUID, biblioteca y pertenencia de la foto.</p>
+<p>El resolvedor devuelve la localidad más cercana dentro de 100 km. La interfaz presenta una etiqueta aproximada del tipo “Cerca de localidad, región, país”. Los países se muestran en español; localidad y región conservan los nombres del catálogo.</p>
+<p>No determina el municipio que contiene geométricamente el punto, una calle o el nombre de un establecimiento. La localidad más cercana puede no coincidir con el nombre turístico que una persona espera.</p>
+<p>Los estados son <code>ready</code>, <code>pending</code>, <code>no-location</code> y <code>unavailable</code>. <code>no-location</code> indica que el registro no tiene GPS; <code>unavailable</code> indica que no se encontró localidad dentro del radio. Un fallo del catálogo es un error de servicio, no una localidad inventada.</p>
+<p>No se llama a Google Maps, Azure Maps o una API GeoNames por cada foto. No se envía el GPS a un proveedor externo de geocodificación. La app sigue usando Internet para autenticación, Storage y OneDrive; la resolución de lugares es la parte local.</p>
+<p>GeoNames exige atribución bajo CC BY 4.0. El paquete conserva su procedencia y licencia, y el visor muestra un enlace de atribución cuando entrega una localidad. No hay un proceso automático de actualización del catálogo. <a href="https://download.geonames.org/export/dump/readme.txt" title="Datos y licencia GeoNames">20</a> <a href="https://creativecommons.org/licenses/by/4.0/" title="Creative Commons Attribution 4.0">21</a></p>
+<h2 id="mosaico-animado-y-visor-dos-formas-diferentes-de-presentar-una-foto"><strong>Mosaico animado y visor: dos formas diferentes de presentar una foto</strong></h2>
+<p>El frontend conserva JavaScript, jQuery 1.8.3 y LESS 2.5.1 del proyecto visual. La versión visual histórica sigue siendo 0.9.5; el servidor y sus despliegues se identifican por commit y release, no cambiando esa etiqueta en cada corrección. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644" title="Código Origami fijado al commit de producción descrito">1</a></p>
+<figure><a class="figure-link" href="/acercade/imagenes/09-origami-mosaico-visor.webp" aria-label="Ampliar Figura 9. El mosaico prioriza llenar las casillas; el visor prioriza mostrar la imagen completa. La ilustración resume el comportamiento y no reproduce una captura exacta de la interfaz."><img src="/acercade/imagenes/09-origami-mosaico-visor.webp" alt="Figura 9. El mosaico prioriza llenar las casillas; el visor prioriza mostrar la imagen completa. La ilustración resume el comportamiento y no reproduce una captura exacta de la interfaz." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 9. El mosaico prioriza llenar las casillas; el visor prioriza mostrar la imagen completa. La ilustración resume el comportamiento y no reproduce una captura exacta de la interfaz. <a href="/acercade/imagenes/09-origami-mosaico-visor.webp">Abrir imagen completa</a></figcaption></figure>
+<h3 id="ocho-estilos-una-misma-biblioteca-privada"><strong>Ocho estilos, una misma biblioteca privada</strong></h3>
+<p>El control <strong>Estilo de galería</strong> permite elegir Mosaico, Origami, Ken Burns, Paneles deslizantes, Fotos flotantes, Clásico con fundido, Cubo fotográfico 3D o Álbum de recortes sin abandonar la biblioteca. Mosaico sigue siendo la opción predeterminada.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Estilo</th>
+<th>Presentación</th>
+<th>Fotos simultáneas</th>
+<th>Encuadre</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mosaico</td>
+<td>Filas modulares, bloques Single y Duo</td>
+<td>Comienza con ocho; composición dinámica</td>
+<td><code>cover</code>, puede recortar bordes</td>
+</tr>
+<tr>
+<td>Origami</td>
+<td>Pliegues 3D, secuencia 1→2→3→4→3→2→1</td>
+<td>Hasta cuatro</td>
+<td><code>cover</code></td>
+</tr>
+<tr>
+<td>Ken Burns</td>
+<td>Paneo, zoom suave y fundido</td>
+<td>Una</td>
+<td><code>cover</code> y zoom</td>
+</tr>
+<tr>
+<td>Paneles deslizantes</td>
+<td>Paneles que se revelan alternando el eje</td>
+<td>Hasta cuatro</td>
+<td><code>cover</code>; separadores internos de 4 px</td>
+</tr>
+<tr>
+<td>Fotos flotantes</td>
+<td>Fotografías enteras con deriva lenta</td>
+<td>Hasta tres</td>
+<td><code>contain</code>, sin recorte</td>
+</tr>
+<tr>
+<td>Clásico con fundido</td>
+<td>Fotografía completa, estática, con fundido</td>
+<td>Una</td>
+<td><code>contain</code>; espacio alrededor si cambian las proporciones</td>
+</tr>
+<tr>
+<td>Cubo fotográfico 3D</td>
+<td>Giro con perspectiva entre caras vecinas</td>
+<td>Una; dos caras durante el giro</td>
+<td><code>cover</code></td>
+</tr>
+<tr>
+<td>Álbum de recortes</td>
+<td>Fotografías completas sobre papel, paspartú y rotación discreta</td>
+<td>Hasta tres</td>
+<td><code>contain</code>, sin recorte</td>
+</tr>
+</tbody>
+</table></div>
+<p>Son implementaciones web originales inspiradas en protectores fotográficos. No incorporan las fotografías o componentes de Apple/Microsoft y no se presentan como reproducciones certificadas de macOS o Windows.</p>
+<p>La preferencia se conserva en ese navegador con <code>localStorage['origami-gallery-style']</code>. No se guarda en Supabase ni se comparte entre dispositivos. Si el almacenamiento está bloqueado, el selector sigue funcionando durante la sesión.</p>
+<p>Los siete estilos opcionales pueden comenzar con una fotografía; una sola permanece estática. Los estilos con varias casillas reservan una foto para el siguiente relevo cuando el tamaño del álbum lo permite. Por eso una biblioteca pequeña puede mostrar menos casillas que el máximo del estilo. Ninguno toma fotos de otra biblioteca o duplica una URL visible para llenar espacios.</p>
+<p>Todos utilizan la cola del álbum y las mismas rutas privadas. La actualización del manifiesto retira las fotografías eliminadas incluso si estaban saliendo durante una transición. Cambiar el estilo desmonta el anterior, cancela sus cargas y temporizadores y libera los datos y eventos asociados a sus nodos.</p>
+<p>Origami tiene su motor de pliegues. Los otros seis efectos comparten precarga, cancelación, cola y desmontaje; cada plugin solo coloca imágenes ya cargadas y aplica CSS. El arranque limita las precargas simultáneas a dos. Cada relevo posterior carga una sola fotografía.</p>
+<p>Ken Burns cambia cada 16 segundos; los otros seis estilos nuevos cambian cada siete, con transiciones de 1,6 segundos. Origami conserva su temporización propia. Los pliegues, giros y movimientos se ejecutan en el navegador, no renderizando fotogramas en App Service.</p>
+<p>Clic, toque o teclado abren la fotografía exacta en el mismo visor completo. Durante una transformación no se abre una cara entrante o saliente a medio giro. Los nuevos estilos se pausan al ocultar la galería, abrir el visor o dejar la pestaña en segundo plano. Respetan <code>prefers-reduced-motion</code>, sin giro, deriva ni zoom animado con ese ajuste.</p>
+<p>El selector no cambió la Function, las bibliotecas, Supabase, la lista de UUID ni los permisos de Storage. Los detalles de implementación están en <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/gallery-styles.md">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/gallery-styles.md</a>.</p>
+<h3 id="como-se-reproduce-una-biblioteca-en-mosaico"><strong>Cómo se reproduce una biblioteca en Mosaico</strong></h3>
+<p>En Mosaico, la galería comienza con ocho imágenes, cuatro por fila. Algunos bloques Single se dividen ocasionalmente en Duo y otros se compactan. Puede haber entre ocho y doce fotos en reposo, conservando el patrón modular y las transiciones. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/album-playback.md" title="Reproducción y composición de álbumes">22</a></p>
+<p>La cola recorre una mezcla sin reutilizar URLs hasta completar una vuelta. Al comenzar otra excluye imágenes visibles y reservadas. Esto reduce repeticiones; dos archivos distintos con la misma imagen siguen siendo elementos diferentes porque no se comparan visualmente.</p>
+<p>El intervalo nominal de cambio es de cinco segundos, con precarga antes de insertar las nuevas fotos. Una carga lenta puede retrasar la transición. El navegador no descarga toda la biblioteca de golpe: empieza con ocho imágenes y evalúa candidatas de forma acotada.</p>
+<p>La composición necesita al menos ocho URLs diferentes. Con ocho exactas permanece fija; con menos espera en lugar de duplicar o tomar imágenes de otra biblioteca. Las divisiones adicionales también dependen del espacio disponible y de fotos únicas suficientes.</p>
+<p>El manifiesto se revisa cada minuto. El código contempla ETag y respuestas 304 cuando la fuente las ofrece; la ruta autenticada actual entrega el manifiesto validado como JSON. Al recibir cambios, la cola conserva el historial de las URLs todavía presentes y añade las nuevas.</p>
+<h3 id="cover-en-el-mosaico-contain-en-el-visor"><strong><code>cover</code> en el mosaico, <code>contain</code> en el visor</strong></h3>
+<p>La opción visual aprobada para el mosaico usa una sola capa <code>cover</code>, sin relleno desenfocado. Llena las casillas sin deformar la imagen, pero puede recortar sus bordes. Se conservan los bordes y separadores del layout aprobado.</p>
+<p>Al abrir una foto, el visor usa <code>object-fit: contain</code>. La fotografía completa cabe dentro de la pantalla y conserva su proporción. Una foto vertical en una pantalla horizontal puede dejar espacio alrededor: es la consecuencia de mostrarla entera sin estirarla.</p>
+<p>El visor abre la imagen exacta cargada en la casilla seleccionada. Funciona con clic, toque, Enter o Espacio. Consulta metadatos y lugar solo para esa foto, y muestra la información disponible abajo a la derecha.</p>
+<p>Se cierra con botón, Escape o el fondo. Restituye el foco, cancela peticiones pendientes y descarta respuestas antiguas. La versión actual no incorpora controles de siguiente/anterior dentro del visor.</p>
+<p>Si pierde sesión o permiso, el cliente destruye el visor, limpia sus datos y bloquea la galería. Una imagen sin sidecar puede seguir completa con el aviso “Datos de la fotografía pendientes”.</p>
+<h3 id="que-se-comprobo-en-pantallas-pequenas"><strong>Qué se comprobó en pantallas pequeñas</strong></h3>
+<p>El frontend se comprobó con imágenes sintéticas horizontales y verticales en cinco resoluciones: escritorio 1920 × 1080, tablet 1024 × 768, iPad mini 744 × 1133, móvil vertical 390 × 844 y móvil horizontal 844 × 390.</p>
+<p>Se revisaron imagen completa, texto, cierre, foco y desbordamientos. Fueron pruebas de tamaños de pantalla en Chromium; no una certificación sobre todos los dispositivos físicos ni Safari de iOS. La aceptación Azure posterior también utilizó fotos reales y el mismo frontend.</p>
+<h2 id="la-api-publica-de-acceso-y-la-api-privada-de-contenido"><strong>La API pública de acceso y la API privada de contenido</strong></h2>
+<p>La superficie HTTP es pequeña y explícita:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Ruta</th>
+<th>Función</th>
+<th>Acceso</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /acercade</code></td>
+<td>Leer esta explicación y sus diez ilustraciones</td>
+<td>Público, no enlazado desde la galería y marcado <code>noindex</code></td>
+</tr>
+<tr>
+<td><code>GET /</code> y <code>GET /auth/callback</code></td>
+<td>Presentar acceso y completar retorno OAuth en el navegador</td>
+<td>Público; no entregan fotos por sí solos</td>
+</tr>
+<tr>
+<td><code>GET /api/health</code></td>
+<td>Comprobar que responde el servidor</td>
+<td>Público; no certifica todas las dependencias</td>
+</tr>
+<tr>
+<td><code>GET /api/client-config</code></td>
+<td>Entregar configuración publicable y catálogo de IDs</td>
+<td>Público; sin secretos de proveedor o Storage</td>
+</tr>
+<tr>
+<td><code>POST /api/session</code></td>
+<td>Validar token Supabase y crear sesión de Origami</td>
+<td>Requiere token válido y controles de origen/navegador</td>
+</tr>
+<tr>
+<td><code>GET /api/session</code></td>
+<td>Consultar estado de sesión y permiso</td>
+<td>Sesión de Origami</td>
+</tr>
+<tr>
+<td><code>POST /api/logout</code></td>
+<td>Invalidar sesiones locales asociadas al navegador</td>
+<td>Controles de origen y cookie</td>
+</tr>
+<tr>
+<td><code>GET /photos/onedrive/&lt;id&gt;/gallery.json</code></td>
+<td>Leer manifiesto de biblioteca</td>
+<td>Sesión y UUID autorizado</td>
+</tr>
+<tr>
+<td><code>GET /photos/onedrive/&lt;id&gt;/&lt;foto&gt;</code></td>
+<td>Leer imagen por streaming</td>
+<td>Sesión, UUID, biblioteca y pertenencia</td>
+</tr>
+<tr>
+<td><code>GET /api/photos/&lt;id&gt;/&lt;foto&gt;/metadata</code></td>
+<td>Leer sidecar validado</td>
+<td>Mismos controles de contenido</td>
+</tr>
+<tr>
+<td><code>GET /api/photos/&lt;id&gt;/&lt;foto&gt;/place</code></td>
+<td>Resolver lugar aproximado</td>
+<td>Mismos controles de contenido</td>
+</tr>
+</tbody>
+</table></div>
+<p>Esta página se genera como HTML estático a partir del Markdown versionado. Sus diez ilustraciones son copias WebP de los PNG originales, sin recorte ni cambio de resolución. La portada se carga inmediatamente y las demás imágenes bajo demanda; cada figura permite abrir su archivo completo. No ejecuta el SDK de autenticación, consultas de fotografías, analíticas ni temporizadores de la galería. La ruta y cada imagen están en listas explícitas; no existe un servidor genérico de archivos.</p>
+<p><code>/acercade</code> no aparece en el menú, la raíz, un sitemap o la pantalla de acceso. El HTML y las respuestas declaran <code>noindex, nofollow, noarchive</code>. Cualquier persona que conozca la URL puede abrir esta documentación: escribirla manualmente no es una forma de autorización. Las fotos, manifiestos y metadatos conservan sus comprobaciones privadas.</p>
+<p>Los módulos internos, el catálogo GeoNames y los archivos locales de configuración no se sirven como assets. El servidor valida Host y Origin, rechaza tokens en query strings y limita cuerpos y cabeceras.</p>
+<p>La autorización actual es global por UUID: una persona aprobada puede acceder a las bibliotecas habilitadas. No hay permisos por álbum, roles editoriales o administración de usuarios desde una pantalla web.</p>
+<p>Existe una utilidad local de operación para la lista de UUID en desarrollo. En Azure se utiliza <code>ORIGAMI_AUTHORIZED_UUIDS</code>. Ninguna de las dos equivale al futuro administrador del producto.</p>
+<h2 id="github-paquetes-reproducibles-y-despliegue-selectivo"><strong>GitHub, paquetes reproducibles y despliegue selectivo</strong></h2>
+<p><code>main</code> contiene la versión promovida; <code>beta</code> continúa como rama de trabajo. GitHub conserva el código y el historial. El antiguo workflow de publicación estática fue retirado de los pushes y queda como aviso manual sin escrituras Azure. <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644" title="Código Origami fijado al commit de producción descrito">1</a></p>
+<p>Hacer push a <code>main</code> no publica la Function ni modifica sus variables. En esta instalación el despliegue se realiza con ZIP reproducibles y Azure Cloud Shell.</p>
+<p><em>Un paquete reproducible permite generar los mismos bytes a partir de los mismos archivos y dependencias fijadas.</em> El empaquetador utiliza nombres ordenados, timestamps fijos y permisos definidos. Un <code>release.json</code> externo vincula commit, inventario y hashes SHA-256. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/.github/scripts/prepare_auth_release.py" title="Empaquetador reproducible de Origami">23</a></p>
+<figure><a class="figure-link" href="/acercade/imagenes/10-origami-entrega-diagnostico.webp" aria-label="Ampliar Figura 10. La promoción sigue a la aceptación del runtime. El diagnóstico distingue una ausencia válida de metadatos de un fallo real del servicio."><img src="/acercade/imagenes/10-origami-entrega-diagnostico.webp" alt="Figura 10. La promoción sigue a la aceptación del runtime. El diagnóstico distingue una ausencia válida de metadatos de un fallo real del servicio." width="1632" height="2176" loading="lazy" decoding="async"></a><figcaption>Figura 10. La promoción sigue a la aceptación del runtime. El diagnóstico distingue una ausencia válida de metadatos de un fallo real del servicio. <a href="/acercade/imagenes/10-origami-entrega-diagnostico.webp">Abrir imagen completa</a></figcaption></figure>
+<p>Hay un ZIP para la Function y otro para la Web App. No incluyen fotos, credenciales, settings privados, cachés de MSAL, tests o el árbol Git. El SDK Supabase del navegador se compila con esbuild; las dependencias runtime de la Web App se instalan en Azure mediante el proceso de build configurado con Oryx.</p>
+<p>Las dependencias están fijadas. Entre las de Node están <code>@supabase/supabase-js</code>, <code>@azure/identity</code> y <code>@azure/storage-blob</code>. En Python están los SDK Azure, MSAL, requests, Pillow y pillow-heif.</p>
+<p>El flujo de trabajo incluye:</p>
+<pre><code class="language-bash">npm ci
+npm test
+npm run test:package
+python3 .github/scripts/prepare_auth_release.py --output /ruta/absoluta/nueva/fuera-del-repositorio
+</code></pre>
+<p>La salida debe ser un directorio nuevo fuera del repositorio. El generador exige un commit limpio y no despliega por sí mismo.</p>
+<p>Cuando cambia únicamente el visor o la lectura de metadatos, se despliega solo la Web App. Cuando cambia el publicador, se prepara su paquete independiente. Promover una rama tampoco requiere redesplegar un runtime que ya coincide con el candidato probado.</p>
+<p>En el cierre del 11 de diciembre, <code>main</code> avanzó por fast-forward al mismo commit validado en Azure, sin force push, commit de merge o despliegue adicional por promoción.</p>
+<h2 id="observabilidad-sin-convertir-los-logs-en-una-fuga-de-datos"><strong>Observabilidad sin convertir los logs en una fuga de datos</strong></h2>
+<p>La Function utiliza su telemetría existente para informar biblioteca, fase, elementos recorridos, imágenes copiadas, omisiones, duración y contadores <code>metadata_written</code> / <code>metadata_errors</code>.</p>
+<p>La Web App incorpora correlación por petición con <code>X-Origami-Request-Id</code>. <code>AsyncLocalStorage</code> conserva el contexto del request y la instrumentación incluye release, instancia, plantilla de ruta, fase, duración, capacidad y causa saneada. <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/beta/diagnostics.cjs" title="Diagnóstico saneado del servidor">24</a></p>
+<p>No registra cookies, tokens, URLs privadas, nombres originales de fotos, coordenadas GPS, UUID de usuarios o stacks crudos. Los errores usan categorías cerradas. Una plantilla como <code>/api/photos/:library/:photo/metadata</code> permite identificar la operación sin volcar la ruta personal completa.</p>
+<p>Durante el diagnóstico se activó captura temporal de stdout del contenedor Linux. Se compararon los eventos con métricas de Azure Monitor obtenidas por ARM, además de pruebas HTTP y una sesión real. Al finalizar se restauró exactamente la configuración original de logging; no quedó una captura detallada permanente activada por esa prueba.</p>
+<h3 id="el-defecto-que-bloqueo-la-promocion"><strong>El defecto que bloqueó la promoción</strong></h3>
+<p>Cuando aún no existía el sidecar, el lector hacía HEAD a Blob. Azure devolvía 404 y el SDK guardaba <code>BlobNotFound</code> en <code>error.details.errorCode</code>, mientras <code>error.code</code> quedaba indefinido.</p>
+<p>El lector buscaba solo <code>error.code</code>. Por eso convertía una ausencia normal en 503. La regresión se reprodujo con el SDK real y un cliente HTTP de prueba, sin acceder a fotos ni a Storage real.</p>
+<p>La corrección utiliza el código disponible en cualquiera de las dos ubicaciones:</p>
+<pre><code class="language-js">error.statusCode === 404 &amp;&amp;
+  (error.code ?? error.details?.errorCode) === 'BlobNotFound'
+</code></pre>
+<p>Solo ese caso se convierte en <code>200/pending</code>. Un contenedor inexistente, un JSON corrupto o un fallo de streaming siguen siendo errores. No se solucionó ocultando todos los 404 o incrementando capacidad.</p>
+<p>La primera ventana de aceptación reprodujo tres 503 en los logs, aunque la métrica agregada consultada mostraba cero. Esa discrepancia se conservó y la aceptación falló. Después de corregir el lector, la segunda ventana duró diez minutos y 35 segundos con cero nuevos 5xx, tanto en eventos como en métricas.</p>
+<p>Durante esa aceptación se contabilizaron 520 peticiones en la lectura de once minutos. La lectura final ampliada, incluyendo restauración y smoke, mostró 648 peticiones acumuladas y cero 5xx. Son ventanas solapadas: no se suman.</p>
+<p>Pasaron 501 pruebas Node en Node 22 y otras 501 en Node 24, más doce pruebas Python de empaquetado/generación. Se aprobaron las trece comprobaciones HTTP antes, durante y después de la ventana. El visor real mostró imagen completa, fecha, localidad y atribución, y una foto sin sidecar conservó un estado <code>pending</code> estable.</p>
+<p>Este resultado describe la ventana validada; no promete ausencia de errores futura ni atribuye retrospectivamente todos los 5xx históricos al mismo defecto.</p>
+<h3 id="aceptacion-posterior-de-los-ocho-estilos"><strong>Aceptación posterior de los ocho estilos</strong></h3>
+<p>La versión de los ocho estilos pasó 687 pruebas Node en Node 22.24 y las mismas 687 en Node 24.4, además de doce pruebas Python de empaquetado. Chromium cubrió ochenta casos: ocho estilos en cinco tamaños, con movimiento normal y reducido. El arnés usa muestras locales y no certifica Safari o hardware físico.</p>
+<p>Después del despliegue Web App, se verificaron los ocho estilos con una sesión Google real y el visor completo con fecha y lugar. Una ventana Azure Monitor de seis minutos registró 343 peticiones y cero <code>Http5xx</code>, sin valores nulos. Esta ventana es distinta de las cifras históricas del diagnóstico anterior; no se suman entre sí.</p>
+<h2 id="coste-disponibilidad-y-limites-del-diseno-actual"><strong>Coste, disponibilidad y límites del diseño actual</strong></h2>
+<p>El App Service permanece en F1, con una instancia y <code>Always On</code> desactivado. Free utiliza cómputo compartido y cuotas; tiene arranque en frío y no ofrece el nivel de disponibilidad de un plan de producción con SLA. Fue una decisión consciente para poner a funcionar la aplicación antes de aumentar gasto. <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-hosting-plans" title="Planes y límites de Azure App Service">2</a></p>
+<p>Supabase Auth utiliza Free. A la fecha de este artículo, incluye proveedores OAuth sociales y 50.000 usuarios activos mensuales. La página de precios indica pausa tras una semana de inactividad y un límite de dos proyectos activos. Las condiciones y cuotas deben revisarse al crecer o antes de exigir disponibilidad continua. <a href="https://supabase.com/pricing" title="Planes y cuotas de Supabase">25</a></p>
+<p>“Free” en esos dos componentes no significa que toda la solución cueste cero. Hay consumo de Storage, operaciones, transferencia de imágenes, ejecución de Functions y posibles costes de telemetría. También existe la suscripción o capacidad OneDrive que usa el propietario.</p>
+<p>La primera sincronización suele ser la parte más pesada porque descarga y publica la colección. La recuperación inicial de metadatos puede volver a leer originales. Después, el motor reutiliza versiones confirmadas y procesa cambios por lotes.</p>
+<p>Resolver lugares localmente evita una tarifa de geocodificación por petición, pero consume CPU y memoria del App Service. En la aceptación F1, la carga fría del catálogo registrada fue de unos 1,4 segundos. Es una observación de esa ejecución, no una garantía de latencia.</p>
+<p>No hay un tope automático de gasto implementado por Origami. Para conocer el coste real hay que revisar Azure Cost Management, con su retraso de contabilización, y medir el uso propio.</p>
+<h3 id="lo-que-debe-cambiar-antes-de-escalar"><strong>Lo que debe cambiar antes de escalar</strong></h3>
+<p>Las sesiones y cachés del servidor están en memoria y el diseño actual asume una instancia y un proceso. No se debe añadir PM2 multiproceso o escalar horizontalmente sin resolver antes la persistencia o coordinación de sesiones.</p>
+<p>El frontend también conserva componentes antiguos. Hoy no se declara una CSP restrictiva porque el runtime LESS necesita evaluación e inserción de estilos incompatibles con ella. Modernizar esa cadena y desplegar una política de contenido compatible es trabajo pendiente de endurecimiento, no una protección que ya esté implementada.</p>
+<p>Origami no cifra los archivos de extremo a extremo con claves exclusivas de los visitantes. Las aplicaciones autorizadas del backend pueden leerlos. Tampoco es un sistema DRM: una persona que recibe una foto puede guardarla o capturarla.</p>
+<h2 id="lo-que-queda-para-la-siguiente-etapa"><strong>Lo que queda para la siguiente etapa</strong></h2>
+<p>La producción temporal está disponible en:</p>
+<p><a href="https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net/?library=mx2026">https://origami-auth-beta-e9fhc8c5fkgjg4fg.australiasoutheast-01.azurewebsites.net/?library=mx2026</a></p>
+<p>Acceder a la URL no concede permiso para las bibliotecas. Sigue siendo necesario identificarse y tener un UUID autorizado.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabla: desplazamiento horizontal"><table>
+<thead>
+<tr>
+<th>Elemento</th>
+<th>Situación</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Google + Supabase, catálogo y fotos privadas</td>
+<td>Activos</td>
+</tr>
+<tr>
+<td>Selector de ocho estilos</td>
+<td>Activo; Mosaico predeterminado, preferencia por navegador</td>
+</tr>
+<tr>
+<td>Visor completo, fecha y lugar aproximado</td>
+<td>Activos cuando la fuente aporta datos</td>
+</tr>
+<tr>
+<td>Soporte HEIC y sincronización reanudable</td>
+<td>Activos</td>
+</tr>
+<tr>
+<td>Login Microsoft/Entra de visitantes</td>
+<td>Preparado, pendiente de activación y prueba real</td>
+</tr>
+<tr>
+<td>Administrador web de usuarios y bibliotecas</td>
+<td>No implementado</td>
+</tr>
+<tr>
+<td>Permisos por biblioteca</td>
+<td>No implementados; autorización actual global por UUID</td>
+</tr>
+<tr>
+<td>Varias cuentas OneDrive</td>
+<td>No implementadas; publicador conectado al propietario actual</td>
+</tr>
+<tr>
+<td>Dominio <code>fx.rober.to</code></td>
+<td>Pendiente de decisión de alojamiento y coste</td>
+</tr>
+<tr>
+<td>Terraform para recrear infraestructura</td>
+<td>Pendiente</td>
+</tr>
+<tr>
+<td>Persistencia de sesiones para múltiples instancias</td>
+<td>Pendiente</td>
+</tr>
+<tr>
+<td>Copias de seguridad y restauración formalmente ensayadas</td>
+<td>Trabajo separado; un ZIP o una rama Git no respaldan el contenido de Blob</td>
+</tr>
+<tr>
+<td>Prueba con una segunda cuenta real no autorizada</td>
+<td>Pendiente de disponer de esa cuenta; las regresiones de autorización sí existen</td>
+</tr>
+</tbody>
+</table></div>
+<p>F1 no permite asociar directamente el dominio personalizado de la ruta documentada por App Service. La opción directa de dominio con certificado administrado necesita un nivel compatible, Basic o superior para ese certificado. Un certificado gratuito no vuelve gratuito el plan de hosting. No se ha realizado ese cambio ni configurado el DNS de <code>fx.rober.to</code>. <a href="https://learn.microsoft.com/en-us/azure/app-service/app-service-web-tutorial-custom-domain" title="Dominios personalizados en Azure App Service">26</a></p>
+<p>El futuro administrador deberá definir antes sus responsabilidades: quién puede aprobar usuarios, qué cambios se permiten sobre bibliotecas y cómo se separan lectura, configuración y eliminación. Hoy esas operaciones no existen como una API administrativa pública.</p>
+<p>Terraform podrá describir recursos, settings y asignaciones de roles, pero no sustituirá los consentimientos OAuth ni el respaldo privado del estado. Para reconstruir el producto también habrá que conservar originales, copias necesarias y una estrategia segura para la conexión del propietario.</p>
+<h2 id="codigo-documentacion-y-atribuciones"><strong>Código, documentación y atribuciones</strong></h2>
+<p>El motor Mosaico procede del proyecto web Shifting Tiles de Herman Banken y conserva su historial y atribuciones. Los siete estilos opcionales son implementaciones web nuevas. El protector de pantalla de macOS es la inspiración; Origami no está afiliado con Apple. <a href="https://hermanbanken.github.io/shiftingtiles/" title="Implementación visual original Shifting Tiles">27</a></p>
+<p>Las ilustraciones de este artículo se prepararon con asistencia de Manus. GeoNames y sus colaboradores aportan los datos geográficos bajo CC BY 4.0; el catálogo utilizado por Origami es una selección y transformación documentada de esos datos.</p>
+<p>Las fuentes oficiales explican las capacidades de cada plataforma. El código enlazado fija la implementación descrita; las comprobaciones de operación del visor y los ocho estilos corresponden al cierre del 11 de diciembre de 2026. Esta página informativa se incorporó el 12 de diciembre.</p>
+<ol>
+<li><strong>Código de Origami, versión descrita:</strong> <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644">https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644</a>.</li>
+<li><strong>Planes de App Service:</strong> <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-hosting-plans">https://learn.microsoft.com/en-us/azure/app-service/overview-hosting-plans</a>.</li>
+<li><strong>Google OAuth para aplicaciones web:</strong> <a href="https://developers.google.com/identity/protocols/oauth2/web-server">https://developers.google.com/identity/protocols/oauth2/web-server</a>.</li>
+<li><strong>Google OpenID Connect:</strong> <a href="https://developers.google.com/identity/openid-connect/openid-connect">https://developers.google.com/identity/openid-connect/openid-connect</a>.</li>
+<li><strong>Validación de sesiones en Supabase:</strong> <a href="https://supabase.com/docs/guides/auth/server-side/creating-a-client">https://supabase.com/docs/guides/auth/server-side/creating-a-client</a>.</li>
+<li><strong>Configuración del proveedor Google en Supabase:</strong> <a href="https://supabase.com/docs/guides/auth/social-sign-in/auth-google">https://supabase.com/docs/guides/auth/social-sign-in/auth-google</a>.</li>
+<li><strong>Claves publicables y secretas de Supabase:</strong> <a href="https://supabase.com/docs/guides/getting-started/api-keys">https://supabase.com/docs/guides/getting-started/api-keys</a>.</li>
+<li><strong>Proveedor Microsoft/Azure en Supabase:</strong> <a href="https://supabase.com/docs/guides/auth/social-sign-in/auth-azure">https://supabase.com/docs/guides/auth/social-sign-in/auth-azure</a>.</li>
+<li><strong>Tipos de cuenta Microsoft:</strong> <a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-supported-account-types">https://learn.microsoft.com/en-us/entra/identity-platform/v2-supported-account-types</a>.</li>
+<li><strong>Claims opcionales de Microsoft:</strong> <a href="https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference">https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference</a>.</li>
+<li><strong>Vinculación de identidades Supabase:</strong> <a href="https://supabase.com/docs/guides/auth/auth-identity-linking">https://supabase.com/docs/guides/auth/auth-identity-linking</a>.</li>
+<li><strong>Permisos Microsoft Graph:</strong> <a href="https://learn.microsoft.com/en-us/graph/permissions-reference">https://learn.microsoft.com/en-us/graph/permissions-reference</a>.</li>
+<li><strong>Managed Identity en App Service y Functions:</strong> <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity">https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity</a>.</li>
+<li><strong>Motor y configuración del publicador:</strong> <a href="https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher">https://github.com/soyroberto/origami/tree/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher</a>.</li>
+<li><strong>Timers nativos Azure Functions:</strong> <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer">https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-timer</a>.</li>
+<li><strong>Static Website y acceso anónimo:</strong> <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website">https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website</a>.</li>
+<li><strong>Roles Storage Blob:</strong> <a href="https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage">https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage</a>.</li>
+<li><strong>Conversión de imágenes del producto:</strong> <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher/image_conversion.py">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/backend/onedrive-publisher/image_conversion.py</a>.</li>
+<li><strong>Contrato JSON de metadatos:</strong> <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/photo-metadata.schema.json">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/photo-metadata.schema.json</a>.</li>
+<li><strong>Formato y licencia de los datos GeoNames:</strong> <a href="https://download.geonames.org/export/dump/readme.txt">https://download.geonames.org/export/dump/readme.txt</a>.</li>
+<li><strong>Creative Commons Attribution 4.0:</strong> <a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>.</li>
+<li><strong>Comportamiento del mosaico:</strong> <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/album-playback.md">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/docs/album-playback.md</a>.</li>
+<li><strong>Generación reproducible de paquetes:</strong> <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/.github/scripts/prepare_auth_release.py">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/.github/scripts/prepare_auth_release.py</a>.</li>
+<li><strong>Instrumentación de diagnóstico:</strong> <a href="https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/beta/diagnostics.cjs">https://github.com/soyroberto/origami/blob/1588078c4cdd62bb3a82dc9f6a12b3bf646e7644/beta/diagnostics.cjs</a>.</li>
+<li><strong>Planes y cuotas actuales Supabase:</strong> <a href="https://supabase.com/pricing">https://supabase.com/pricing</a>.</li>
+<li><strong>Dominio personalizado en App Service:</strong> <a href="https://learn.microsoft.com/en-us/azure/app-service/app-service-web-tutorial-custom-domain">https://learn.microsoft.com/en-us/azure/app-service/app-service-web-tutorial-custom-domain</a>.</li>
+<li><strong>Proyecto visual original:</strong> <a href="https://hermanbanken.github.io/shiftingtiles/">https://hermanbanken.github.io/shiftingtiles/</a>.</li>
+</ol>
+</article>
+</main>
+<footer><p>Por Roberto · Origami · Documentación actualizada el 12 de diciembre de 2026</p><a href="#inicio">Volver al inicio del artículo</a></footer>
+</body>
+</html>

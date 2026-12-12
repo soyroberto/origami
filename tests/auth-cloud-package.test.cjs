@@ -25,6 +25,18 @@ const ASSETS = [
   'beta/effects/classic.js', 'beta/effects/classic.css',
   'beta/effects/cube.js', 'beta/effects/cube.css',
   'beta/effects/scrapbook.js', 'beta/effects/scrapbook.css',
+  'beta/about/acercade.html',
+  'beta/about/acercade.css',
+  'beta/about/imagenes/01-origami-portada.webp',
+  'beta/about/imagenes/02-origami-arquitectura.webp',
+  'beta/about/imagenes/03-origami-google-sso.webp',
+  'beta/about/imagenes/04-origami-microsoft-identidades.webp',
+  'beta/about/imagenes/05-origami-sincronizacion.webp',
+  'beta/about/imagenes/06-origami-storage-privado.webp',
+  'beta/about/imagenes/07-origami-metadatos.webp',
+  'beta/about/imagenes/08-origami-geonames.webp',
+  'beta/about/imagenes/09-origami-mosaico-visor.webp',
+  'beta/about/imagenes/10-origami-entrega-diagnostico.webp',
   'beta/place-resolver.cjs', 'beta/data/geonames-cities500.json.gz', 'beta/data/GEONAMES-LICENSE.txt'
 ];
 const SHIPPED = [...ASSETS, 'package.json', 'package-lock.json'].sort();
@@ -35,6 +47,7 @@ const DEPS = {
 };
 const SECRET = 'SYNTHETIC_PRIVATE_CONFIG_DO_NOT_SHIP_0123456789';
 const EXCLUDED = [
+  'beta/about/acercade.md', 'scripts/build-about.cjs', 'beta/about/imagenes/private.webp',
   'beta/package-cloud.cjs', 'f1.jpeg', 'f2.jpeg', 'f3.png', 'photo.JPG',
   'photos/library/photo.jpeg', 'photos/library/gallery.json',
   'gallery.json', 'manifest.json', 'albums.json', 'data/library.json',
@@ -188,14 +201,14 @@ function assertCiStructure(pkg, lock, sourceLock) {
 }
 
 for (const lockVersion of [3, 2]) {
-  test('packages exactly 42 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
+  test('packages exactly 54 files with an npm-ci-compatible root and unchanged pins (lock v' + lockVersion + ')', (t) => {
     const f = fixture(t, lockVersion);
     const before = snapshot(f.rootDir);
     const sourceLock = json(path.join(f.rootDir, 'package-lock.json'));
     const result = packageCloud(f);
     assert.equal(result.outputDir, f.outputDir);
     assert.deepEqual([...result.files].sort(), SHIPPED);
-    assert.deepEqual(tree(f.outputDir), { files: SHIPPED, directories: ['beta', 'beta/data', 'beta/effects', 'beta/vendor'] });
+    assert.deepEqual(tree(f.outputDir), { files: SHIPPED, directories: ['beta', 'beta/about', 'beta/about/imagenes', 'beta/data', 'beta/effects', 'beta/vendor'] });
     for (const name of ASSETS) {
       assert.deepEqual(fs.readFileSync(path.join(f.outputDir, name)), fs.readFileSync(path.join(f.rootDir, name)), name);
     }
@@ -290,7 +303,7 @@ for (const relative of SHIPPED) {
   });
 }
 
-for (const relative of ['beta', 'beta/vendor', 'beta/data', 'beta/effects']) {
+for (const relative of ['beta', 'beta/vendor', 'beta/data', 'beta/effects', 'beta/about', 'beta/about/imagenes']) {
   test('rejects a symlink in a source directory component: ' + relative, (t) => {
     const f = fixture(t);
     const target = path.join(f.rootDir, relative);
@@ -459,7 +472,7 @@ test('CLI uses the tool location as root, packages a mock fixture and has no npm
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stderr, '');
-  assert.match(cli.stdout, /Cloud staging ready: .*\(42 files\)/);
+  assert.match(cli.stdout, /Cloud staging ready: .*\(54 files\)/);
   assert.deepEqual(tree(f.outputDir).files, SHIPPED);
   assert.deepEqual(snapshot(f.rootDir), before);
   assert.equal(fs.existsSync(path.join(f.outputDir, 'node_modules')), false);
