@@ -6,6 +6,32 @@
 .photo-effects .effect-outgoing { pointer-events: none; }
 .photo-effects.effect-transitioning .effect-photo { cursor: default; }
 .photo-effects.effect-paused *, .photo-effects.effect-paused *::before, .photo-effects.effect-paused *::after { animation-play-state: paused !important; }
+.photo-effects.effect-motion-none *, .photo-effects.effect-motion-none *::before, .photo-effects.effect-motion-none *::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .photo-effects *, .photo-effects *::before, .photo-effects *::after { animation: none !important; transition: none !important; }
+  .photo-effects:not(.effect-motion-full) *, .photo-effects:not(.effect-motion-full) *::before, .photo-effects:not(.effect-motion-full) *::after { animation: none !important; transition: none !important; }
 }
+
+/* Automatic reduced motion keeps a visible, bounded opacity-only replacement.
+   Full movement is an explicit per-browser choice, never a desktop UA override. */
+.photo-effects.photo-effects--tiles.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.photo-effects--vintage.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.photo-effects--panels.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.photo-effects--classic.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.photo-effects--mobile.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.photo-effects--wall.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-incoming {
+  animation: origami-effect-fade-in var(--effect-fade-duration, 400ms) ease-out both !important;
+}
+.photo-effects.photo-effects--tiles.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing,
+.photo-effects.photo-effects--vintage.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing,
+.photo-effects.photo-effects--panels.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing,
+.photo-effects.photo-effects--classic.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing,
+.photo-effects.photo-effects--mobile.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing,
+.photo-effects.photo-effects--wall.effect-reduced-fade:not(.effect-motion-full) .effect-card.effect-outgoing {
+  animation: origami-effect-fade-out var(--effect-fade-duration, 400ms) ease-out both !important;
+}
+.photo-effects.effect-reduced-fade.effect-paused:not(.effect-motion-full) .effect-card.effect-incoming,
+.photo-effects.effect-reduced-fade.effect-paused:not(.effect-motion-full) .effect-card.effect-outgoing {
+  animation-play-state: paused !important;
+}
+@keyframes origami-effect-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes origami-effect-fade-out { from { opacity: 1; } to { opacity: 0; } }

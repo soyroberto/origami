@@ -422,7 +422,8 @@ test('CSS is strictly scoped, uses real coordinated geometry and 3D glide, and r
         if (rule.type === 1) {
           selectors++;
           rule.selectorText.split(',').forEach(selector => {
-            assert.ok(selector.trim() === scope || selector.trim().startsWith(scope + ' '), selector);
+            assert.ok(selector.trim() === scope || selector.trim().startsWith(scope + ' ') ||
+              selector.trim().startsWith(scope + ':not(.effect-motion-full) '), selector);
           });
         } else if (rule.type === 4) { media.push(rule); inspect(rule.cssRules); }
         else if (rule.type === 7) {
@@ -446,6 +447,9 @@ test('CSS is strictly scoped, uses real coordinated geometry and 3D glide, and r
     assert.match(stylesheet, /box-shadow:\s*inset 0 0 0 1px/);
     const reduced = media.find(rule => rule.conditionText === '(prefers-reduced-motion: reduce)');
     assert.ok(reduced);
+    for (const rule of reduced.cssRules) for (const selector of rule.selectorText.split(',')) {
+      assert.ok(selector.trim().startsWith(scope + ':not(.effect-motion-full) '), 'Explicit full choice only: ' + selector);
+    }
     assert.equal(reduced.cssRules[0].style.getPropertyValue('animation'), 'none');
     assert.equal(reduced.cssRules[0].style.getPropertyPriority('animation'), 'important');
     assert.equal(reduced.cssRules[0].style.getPropertyValue('transform'), 'none');

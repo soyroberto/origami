@@ -121,15 +121,15 @@
 /* Complements the shared root's pause/reduced-motion policy. Keyframe fill must
    never leave a photo outside its cell when motion is disabled mid-transition. */
 @media (prefers-reduced-motion: reduce) {
-  .photo-effects.photo-effects--tiles .effect-card.tiles-card,
-  .photo-effects.photo-effects--tiles .effect-photo.tiles-photo {
+  .photo-effects.photo-effects--tiles:not(.effect-motion-full) .effect-card.tiles-card,
+  .photo-effects.photo-effects--tiles:not(.effect-motion-full) .effect-photo.tiles-photo {
     animation: none !important;
     transition: none !important;
     will-change: auto;
     transform: none;
     scale: 1;
   }
-  .photo-effects.photo-effects--tiles .effect-card.tiles-leaving {
+  .photo-effects.photo-effects--tiles:not(.effect-motion-full) .effect-card.tiles-leaving {
     visibility: hidden;
   }
 }

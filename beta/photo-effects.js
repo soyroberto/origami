@@ -33,8 +33,38 @@
     var items = [], pending = null, active = null, generation = 0, sequence = 0, cursor = 0;
     var hold = null, deadline = null, finishTimer = null, destroyed = false, observer = null;
     var motion = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    var selectableMotion = ['tiles', 'vintage', 'panels', 'classic', 'mobile', 'wall'].indexOf(effect) >= 0;
+    var motionMode = selectableMotion && ['auto', 'full', 'none'].indexOf(options.motionMode) >= 0 ? options.motionMode : 'auto';
+    var motionState = null, lastSize = null;
+    var fadeDuration = Math.min(duration, 400);
     $gallery.addClass('photo-effects photo-effects--' + effect);
     gallery.style.setProperty('--effect-transition-duration', duration + 'ms');
+    gallery.style.setProperty('--effect-fade-duration', fadeDuration + 'ms');
+    function effectiveMotion() {
+      if (motionMode === 'none') return 'none';
+      if (motionMode === 'full' || !motion || !motion.matches) return 'full';
+      return selectableMotion ? 'fade' : 'none';
+    }
+    function syncMotion() {
+      motionState = effectiveMotion();
+      $gallery.toggleClass('effect-motion-full', selectableMotion && motionMode === 'full')
+        .toggleClass('effect-motion-none', motionState === 'none')
+        .toggleClass('effect-reduced-fade', motionState === 'fade');
+    }
+    function motionChanged() {
+      if (destroyed || motionState === effectiveMotion()) return;
+      finish(); syncMotion(); schedule();
+    }
+    function setMotionMode(value) {
+      if (destroyed || !selectableMotion) return;
+      var next = ['auto', 'full', 'none'].indexOf(value) >= 0 ? value : 'auto';
+      if (next === motionMode) return;
+      finish(); motionMode = next; syncMotion(); schedule();
+    }
+    function stageSize() {
+      var bounds = gallery.getBoundingClientRect();
+      return {width: bounds.width, height: bounds.height};
+    }
     function paused() { return doc.hidden || !!gallery.closest('[hidden], [inert]'); }
     function clearTimers(which) {
       if (which === 'hold' && hold !== null) {win.clearTimeout(hold); hold = null;}
@@ -81,6 +111,7 @@
     function finish() {
       if (!active) return;
       clearTimers('finish');
+      active.incoming.card.classList.remove('effect-incoming');
       $(active.outgoing.card).remove(); active = null;
       strategy.settle(items);
       $gallery.removeClass('effect-transitioning');
@@ -100,18 +131,21 @@
       }
       additions.forEach(function (item) {gallery.appendChild(item.card);});
       strategy.layout(items);
+      lastSize = stageSize();
       transaction.slots.forEach(function (slot) {queue.commit(slot.url);});
       pending = null; clearTimers('deadline'); dispose(transaction);
       $gallery.css('visibility', '');
       additions.forEach(function (item) {$(item.photo).trigger('st-image-ready');});
       if (initial) {$gallery.trigger('st-initial-ready'); strategy.settle(items); schedule(); return;}
-      active = {outgoing: outgoing};
+      active = {outgoing: outgoing, incoming: additions[0]};
       $gallery.trigger('st-animate-before');
-      if (motion && motion.matches) finish();
+      syncMotion();
+      if (motionState === 'none') finish();
       else {
-        strategy.transition({outgoing: outgoing, incoming: additions[0], index: transaction.index, items: items, reduced: false});
+        if (motionState === 'fade') additions[0].card.classList.add('effect-incoming');
+        else strategy.transition({outgoing: outgoing, incoming: additions[0], index: transaction.index, items: items, reduced: false});
         $gallery.trigger('st-animate');
-        finishTimer = win.setTimeout(finish, duration + 100);
+        finishTimer = win.setTimeout(finish, (motionState === 'fade' ? fadeDuration : duration) + 100);
       }
     }
     function load(urls, index) {
@@ -170,25 +204,37 @@
       if (paused()) {clearTimers('hold'); cancel(); finish(); clearTimers('hold');}
       else {if (!items.length) frame(); schedule();}
     }
-    function resized() {finish(); strategy.layout(items); $gallery.trigger('st-layout-updated');}
+    function resized() {
+      var next = stageSize();
+      if (lastSize && next.width === lastSize.width && next.height === lastSize.height) return;
+      lastSize = next;
+      finish(); strategy.layout(items); $gallery.trigger('st-layout-updated');
+    }
     function destroy() {
       if (destroyed) return;
       destroyed = true; ++generation; clearTimers('hold'); cancel(); finish();
       if (observer) observer.disconnect();
       $gallery.off(namespace); $(doc).off(namespace); win.removeEventListener('resize', resized);
+      if (motion && motion.removeEventListener) motion.removeEventListener('change', motionChanged);
+      else if (motion && motion.removeListener) motion.removeListener(motionChanged);
       strategy.destroy(); items.forEach(function (item) {$(item.card).remove();}); items = [];
-      $gallery.removeClass('photo-effects photo-effects--' + effect + ' effect-paused effect-transitioning').removeData('shiftingtiles-playback');
+      $gallery.removeClass('photo-effects photo-effects--' + effect + ' effect-paused effect-transitioning effect-motion-full effect-motion-none effect-reduced-fade').removeData('shiftingtiles-playback');
       gallery.style.removeProperty('--effect-transition-duration');
+      gallery.style.removeProperty('--effect-fade-duration');
     }
-    var controller = {frame: frame, destroy: destroy, stats: function () {
+    var controller = {frame: frame, destroy: destroy, setMotionMode: setMotionMode, stats: function () {
       var state = queue.stats(); state.visibleURLs = visible(); state.photoCount = items.length;
       state.style = effect; state.loading = !!pending; state.animating = !!active; state.paused = paused();
+      state.motionMode = motionMode; state.effectiveMotion = effectiveMotion();
       state.pendingLoads = pending ? pending.loading : 0;
       return state;
     }};
     $gallery.data('shiftingtiles-playback', controller);
     $gallery.on('st-photos-update' + namespace, update); $(doc).on('visibilitychange' + namespace, visibility);
     win.addEventListener('resize', resized);
+    if (motion && motion.addEventListener) motion.addEventListener('change', motionChanged);
+    else if (motion && motion.addListener) motion.addListener(motionChanged);
+    syncMotion();
     if (win.MutationObserver) {
       observer = new win.MutationObserver(visibility);
       for (var ancestor = gallery; ancestor; ancestor = ancestor.parentElement) observer.observe(ancestor, {attributes: true, attributeFilter: ['hidden', 'inert']});

@@ -109,16 +109,16 @@
 /* Shared root rules also pause descendants and disable motion. These explicit
    defaults keep a complete, readable wall even when this CSS is used alone. */
 @media (prefers-reduced-motion: reduce) {
-  .photo-effects.photo-effects--wall.wall-ready .wall-plane,
-  .photo-effects.photo-effects--wall .effect-card.wall-card,
-  .photo-effects.photo-effects--wall .effect-photo.wall-photo {
+  .photo-effects.photo-effects--wall:not(.effect-motion-full).wall-ready .wall-plane,
+  .photo-effects.photo-effects--wall:not(.effect-motion-full) .effect-card.wall-card,
+  .photo-effects.photo-effects--wall:not(.effect-motion-full) .effect-photo.wall-photo {
     animation: none !important;
     transition: none !important;
     transform: none !important;
     opacity: 1;
     will-change: auto;
   }
-  .photo-effects.photo-effects--wall .effect-card.wall-leaving {
+  .photo-effects.photo-effects--wall:not(.effect-motion-full) .effect-card.wall-leaving {
     opacity: 0;
   }
 }

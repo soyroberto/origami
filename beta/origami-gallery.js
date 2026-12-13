@@ -26,12 +26,40 @@
     var duration = Number(options.transitionMs) > 0 ? Number(options.transitionMs) : 1600;
     var loadTimeout = Number(options.loadTimeoutMs) > 0 ? Number(options.loadTimeoutMs) : 12000;
     var motion = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    var rootAxis = 'x';
+    var motionMode = normalizeMotionMode(options.motionMode), reducedMotion = !!(motion && motion.matches);
+    var fadeDuration = Math.min(duration, 400), stageWidth = null, stageHeight = null, rootAxis = 'x';
     $gallery.addClass('origami-gallery');
     gallery.style.setProperty('--origami-duration', duration + 'ms');
+    gallery.style.setProperty('--origami-fade-duration', fadeDuration + 'ms');
+    syncMotionClasses();
 
     function node(className) { var el = doc.createElement('div'); el.className = className; return el; }
     function paused() { return doc.hidden || !!gallery.closest('[hidden], [inert]'); }
+    function normalizeMotionMode(value) { return value === 'full' || value === 'none' ? value : 'auto'; }
+    function effectiveMotion() { return motionMode === 'auto' ? (reducedMotion ? 'fade' : 'full') : motionMode; }
+    function syncMotionClasses() {
+      $gallery.removeClass('effect-motion-full effect-motion-none effect-reduced-fade');
+      if (motionMode === 'full') $gallery.addClass('effect-motion-full');
+      else if (motionMode === 'none') $gallery.addClass('effect-motion-none');
+      else if (reducedMotion) $gallery.addClass('effect-reduced-fade');
+    }
+    function setMotionMode(value) {
+      if (destroyed) return controller;
+      var next = normalizeMotionMode(value);
+      if (next === motionMode) return controller;
+      finish();
+      motionMode = next;
+      syncMotionClasses();
+      return controller;
+    }
+    function motionChanged() {
+      if (destroyed) return;
+      var next = !!(motion && motion.matches);
+      if (next === reducedMotion) return;
+      if (motionMode === 'auto') finish();
+      reducedMotion = next;
+      syncMotionClasses();
+    }
     function clear(name) {
       if (name === 'hold' && hold !== null) { win.clearTimeout(hold); hold = null; }
       if (name === 'deadline' && deadline !== null) { win.clearTimeout(deadline); deadline = null; }
@@ -141,15 +169,26 @@
       }
       return overlay;
     }
+    function fadingOverlay(leaf) {
+      var overlay = node('origami-fade'), image = node('origami-fade__photo');
+      overlay.setAttribute('aria-hidden', 'true');
+      overlay.setAttribute('inert', '');
+      position(overlay, leaf.area);
+      image.style.backgroundImage = leaf.image.style.backgroundImage;
+      overlay.appendChild(image);
+      return overlay;
+    }
     function activate(transaction) {
       if (destroyed || pending !== transaction || transaction.turn !== generation) return;
       if (paused()) { cancelPending(); return; }
       var action = transaction.action, old = leaves.slice();
       var outgoing = action.remove.map(function (index) { return old[index]; });
       var additions = transaction.slots.map(function (slot, i) { return photo(slot, action.areas[i]); });
-      var overlays = [];
-      if (old.length && !(motion && motion.matches)) {
-        outgoing.forEach(function (leaf, i) { overlays.push(foldingOverlay(leaf, action.axis, i % 2)); });
+      var overlays = [], effect = effectiveMotion();
+      if (old.length && effect !== 'none') {
+        outgoing.forEach(function (leaf, i) {
+          overlays.push(effect === 'fade' ? fadingOverlay(leaf) : foldingOverlay(leaf, action.axis, i % 2));
+        });
       }
       var insertAt = action.remove.length ? Math.min.apply(Math, action.remove) : 0;
       leaves = old.filter(function (_, index) { return action.remove.indexOf(index) < 0; });
@@ -162,6 +201,7 @@
       outgoing.forEach(function (leaf) { $(leaf.pane).remove(); });
       transaction.slots.forEach(function (slot) { queue.commit(slot.url); });
       pending = null; clear('deadline'); disposeImages(transaction);
+      stageWidth = gallery.clientWidth; stageHeight = gallery.clientHeight;
       step = action.next;
       if (old.length) $gallery.trigger('st-animate-before');
       $gallery.css('visibility', '');
@@ -169,12 +209,13 @@
       if (!old.length) $gallery.trigger('st-initial-ready');
       if (overlays.length) {
         active = { overlays: overlays, urls: outgoing.map(function (leaf) { return leaf.url; }) };
-        // A layout read starts every face from its unfolded state together.
+        var animation = active;
+        // A layout read starts every face (or flat fade) from its initial state together.
         void gallery.offsetWidth;
-        overlays.forEach(function (overlay) { overlay.classList.add('origami-fold--closing'); });
+        overlays.forEach(function (overlay) { overlay.classList.add(effect === 'fade' ? 'origami-fade--closing' : 'origami-fold--closing'); });
         $gallery.trigger('st-animate');
         // Bounded fallback covers animation cancellation/disabled animations.
-        finishTimer = win.setTimeout(finish, duration + 180);
+        finishTimer = win.setTimeout(function () { if (active === animation) finish(); }, (effect === 'fade' ? fadeDuration : duration) + 180);
       } else {
         if (old.length) $gallery.trigger('st-animate-after');
         schedule();
@@ -248,11 +289,17 @@
     function resized() {
       // Stable panes use percentages. End an in-flight pixel-projected overlay
       // immediately on rotation/resize rather than leave a misaligned fold.
+      var width = gallery.clientWidth, height = gallery.clientHeight;
+      if (width === stageWidth && height === stageHeight) return;
+      stageWidth = width; stageHeight = height;
       finish();
     }
     function end(event) {
-      if (active && event.target.classList.contains('origami-fold__face--1') &&
-          event.originalEvent && /^origami-fold-/.test(event.originalEvent.animationName || '')) finish();
+      if (!active || !event.originalEvent) return;
+      var target = event.target, name = event.originalEvent.animationName || '';
+      var foldEnd = target.classList.contains('origami-fold__face--1') && /^origami-fold-/.test(name);
+      var fadeEnd = target.classList.contains('origami-fade') && name === 'origami-reduced-fade';
+      if ((foldEnd || fadeEnd) && active.overlays.some(function (overlay) { return overlay === target || overlay.contains(target); })) finish();
     }
     function destroy() {
       if (destroyed) return;
@@ -260,22 +307,31 @@
       clear('hold'); cancelPending(); finish(); clear('finish');
       $gallery.off(namespace); $(doc).off(namespace);
       win.removeEventListener('resize', resized);
+      if (motion) {
+        if (motion.removeEventListener) motion.removeEventListener('change', motionChanged);
+        else if (motion.removeListener) motion.removeListener(motionChanged);
+      }
       if (observer) observer.disconnect();
       leaves.forEach(function (leaf) { $(leaf.pane).remove(); }); leaves = [];
-      $gallery.removeClass('origami-gallery origami-transitioning').removeData('shiftingtiles-playback');
+      $gallery.removeClass('origami-gallery origami-transitioning effect-motion-full effect-motion-none effect-reduced-fade').removeData('shiftingtiles-playback');
       gallery.style.removeProperty('--origami-duration');
+      gallery.style.removeProperty('--origami-fade-duration');
     }
-    var controller = { frame: frame, destroy: destroy, stats: function () {
+    var controller = { frame: frame, destroy: destroy, setMotionMode: setMotionMode, stats: function () {
       var state = queue.stats();
       state.visibleURLs = visibleURLs(); state.loading = !!pending; state.animating = !!active;
       state.style = 'origami'; state.photoCount = leaves.length; state.step = step;
-      state.paused = paused();
+      state.paused = paused(); state.motionMode = motionMode; state.effectiveMotion = effectiveMotion();
       return state;
     } };
     $gallery.data('shiftingtiles-playback', controller);
     $gallery.on('st-photos-update' + namespace, update).on('animationend' + namespace, end);
     $(doc).on('visibilitychange' + namespace, visibility);
     win.addEventListener('resize', resized);
+    if (motion) {
+      if (motion.addEventListener) motion.addEventListener('change', motionChanged);
+      else if (motion.addListener) motion.addListener(motionChanged);
+    }
     if (win.MutationObserver) {
       observer = new win.MutationObserver(visibility);
       for (var ancestor = gallery; ancestor; ancestor = ancestor.parentElement) {

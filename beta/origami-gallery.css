@@ -9,7 +9,8 @@
   isolation: isolate;
 }
 .origami-gallery > .origami-pane,
-.origami-gallery > .origami-fold {
+.origami-gallery > .origami-fold,
+.origami-gallery > .origami-fade {
   position: absolute;
   box-sizing: border-box;
 }
@@ -31,6 +32,23 @@
   perspective: 1800px;
   pointer-events: none;
 }
+.origami-gallery > .origami-fade {
+  z-index: 5;
+  opacity: 1;
+  pointer-events: none;
+}
+.origami-fade__photo {
+  position: absolute;
+  inset: 2px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.origami-fade--closing {
+  animation: origami-reduced-fade var(--origami-fade-duration, 400ms) ease-out forwards;
+}
+.origami-gallery.effect-motion-none > .origami-fold,
+.origami-gallery.effect-motion-none > .origami-fade { display: none; }
 .origami-fold__face {
   position: absolute;
   overflow: hidden;
@@ -79,6 +97,7 @@
 @keyframes origami-fold-top { 0%, 5% { transform: rotateX(0); } 100% { transform: rotateX(-90deg); } }
 @keyframes origami-fold-bottom { 0%, 10% { transform: rotateX(0); } 100% { transform: rotateX(90deg); } }
 @keyframes origami-fold-shade { 0% { opacity: 0; } 100% { opacity: .85; } }
+@keyframes origami-reduced-fade { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .origami-fold { display: none; }
+  .origami-gallery:not(.effect-motion-full) > .origami-fold { display: none; }
 }

@@ -222,6 +222,7 @@ function libraryDom(t, route, options = {}) {
   win.eval(fs.readFileSync(path.join(root, 'jquery-1.8.3.js'), 'utf8'));
   if (options.remembered !== undefined) win.sessionStorage.setItem('origami-beta-oauth-library', options.remembered);
   if (options.style !== undefined) win.localStorage.setItem('origami-gallery-style', options.style);
+  if (options.motion !== undefined) win.localStorage.setItem('origami-gallery-motion', options.motion);
   let session = options.signedOut ? null : {access_token: 'library-unit-test-not-production'};
   win.supabase = {createClient: () => ({auth: {
     getSession: async () => ({data: {session}, error: null}),
@@ -432,4 +433,388 @@ test('new effect preference never enables a signed-out gallery or modifies OAuth
   assert.equal(f.win.document.getElementById('gallery-style').disabled, true);
   await f.win.OrigamiAuthBeta.flow.signIn('google');
   assert.equal(f.oauth[0].options.redirectTo, f.origin + '/auth/callback');
+});
+
+const motionStyles = ['tiles', 'vintage', 'panels', 'classic', 'mobile', 'wall', 'origami'];
+const nonMotionStyles = ['mosaic', 'kenburns', 'floating', 'cube', 'scrapbook'];
+
+// Reuse libraryDom's real beta HTML and auth setup, with lifecycle spies only.
+function motionDom(t, route = '/?library=instagram', options = {}) {
+  const f = libraryDom(t, route, options);
+  const lifecycle = {mount: 0, attach: 0, stop: 0, destroy: 0, layout: 0, layoutDestroy: 0, viewer: 0, viewerDestroy: 0};
+  const attachConfigs = [], players = [], requests = [], authCalls = [];
+  const fetch = f.win.fetch;
+  f.win.fetch = async (url, init) => {requests.push({url, init}); return fetch(url, init);};
+  const createClient = f.win.supabase.createClient;
+  f.win.supabase.createClient = (...args) => {
+    const client = createClient(...args);
+    for (const name of ['getSession', 'onAuthStateChange', 'signInWithOAuth', 'signOut']) {
+      const original = client.auth[name];
+      client.auth[name] = (...values) => {authCalls.push(name); return original(...values);};
+    }
+    return client;
+  };
+  function playback(gallery) {
+    lifecycle.attach++;
+    const player = {modes: [], destroy() {lifecycle.destroy++;}};
+    if (!options.withoutMotionSetter) player.setMotionMode = mode => {player.modes.push(mode);};
+    players.push(player);
+    gallery.data('shiftingtiles-playback', player);
+    return player;
+  }
+  f.win.OrigamiEffects = {attach(config) {
+    assert.equal(config.window, f.win);
+    assert.deepEqual(config.images, ['unit.jpg']);
+    attachConfigs.push(config);
+    return playback(config.gallery);
+  }};
+  f.win.OrigamiGallery = {attach(config) {
+    assert.equal(config.window, f.win); assert.deepEqual(config.images, ['unit.jpg']);
+    attachConfigs.push({...config, effect: 'origami'}); return playback(config.gallery);
+  }};
+  f.win.ShiftingTilesPlayer.attach = gallery => {
+    lifecycle.layout++;
+    gallery.data('shiftingtiles-layout', {destroy() {lifecycle.layoutDestroy++;}});
+  };
+  f.win.ShiftingTilesPhotos.mount = (gallery, fallback, config) => {
+    assert.equal(f.win.location.pathname, '/');
+    assert.deepEqual(fallback, []);
+    assert.equal(config.aspectSelection, true); assert.equal(config.refreshMs, 60000);
+    lifecycle.mount++; f.mounts.push(config.libraryId);
+    gallery.append('<div class="motion-test-photo"></div>');
+    gallery.data('shiftingtiles-source', {stop() {lifecycle.stop++;}});
+    if (config.createPlayback) config.createPlayback(gallery, ['unit.jpg']);
+    else playback(gallery);
+  };
+  f.win.OrigamiPhotoViewer = {attach({window, gallery}) {
+    assert.equal(window, f.win); assert.equal(gallery.id, 'private-gallery');
+    lifecycle.viewer++;
+    return {destroy() {lifecycle.viewerDestroy++;}};
+  }};
+  return {...f, lifecycle, attachConfigs, players, requests, authCalls};
+}
+
+function motionSnapshot(f) {
+  return {lifecycle: {...f.lifecycle}, requests: f.requests.length, authCalls: f.authCalls.length,
+    oauth: f.oauth.length, mounts: f.mounts.slice(), players: f.players.length};
+}
+
+function changeSelect(f, id, value) {
+  const select = f.win.document.getElementById(id);
+  select.value = value;
+  select.dispatchEvent(new f.win.Event('change', {bubbles: true}));
+}
+
+function assertMotionControl(f, applicable, mode, mounted = true) {
+  const select = f.win.document.getElementById('gallery-motion');
+  const label = f.win.document.getElementById('gallery-motion-label');
+  assert.equal(select.hidden, !applicable);
+  assert.equal(label.hidden, !applicable);
+  assert.equal(select.disabled, !applicable || !mounted);
+  assert.equal(select.value, mode);
+}
+
+test('motion preference is a strict enum and blocked or malformed storage defaults to auto', () => {
+  const {galleryMotion, rememberedMotion} = require('../beta/auth-client.js');
+  for (const mode of ['auto', 'full', 'none']) {
+    assert.equal(galleryMotion(mode), mode);
+    assert.equal(rememberedMotion({localStorage: {getItem(key) {
+      assert.equal(key, 'origami-gallery-motion'); return mode;
+    }}}), mode);
+  }
+  for (const value of [undefined, null, '', 'AUTO', 'Full', 'off', 'false', 'none ', ' full', 'full\n',
+    'javascript:alert(1)', '__proto__', true, false, 0, ['full'], {}]) {
+    assert.equal(galleryMotion(value), 'auto');
+    assert.equal(rememberedMotion({localStorage: {getItem: () => value}}), 'auto');
+  }
+  assert.equal(rememberedMotion({get localStorage() {throw Error('blocked');}}), 'auto');
+  assert.equal(rememberedMotion({localStorage: {getItem() {throw Error('blocked');}}}), 'auto');
+});
+
+test('real beta HTML has a labelled, initially hidden and disabled three-mode control', t => {
+  const f = libraryDom(t, '/', {signedOut: true});
+  const select = f.win.document.getElementById('gallery-motion');
+  const label = f.win.document.getElementById('gallery-motion-label');
+  assert.equal(label.htmlFor, select.id);
+  assert.match(label.textContent, /Movimiento/);
+  assert.match(select.getAttribute('aria-label'), /Movimiento/);
+  assert.deepEqual(Array.from(select.options, option => option.value), ['auto', 'full', 'none']);
+  assert.equal(select.hidden, true); assert.equal(select.disabled, true); assert.equal(label.hidden, true);
+  assert.equal(f.win.document.getElementById('gallery-controls').hidden, true);
+});
+
+for (const style of motionStyles) {
+  test(`${style} exposes motion and passes every remembered mode to the first attach`, async t => {
+    const {boot} = require('../beta/auth-client.js');
+    for (const mode of ['auto', 'full', 'none']) {
+      const f = motionDom(t, '/?library=instagram', {style, motion: mode});
+      await boot(f.win);
+      assertMotionControl(f, true, mode);
+      assert.equal(f.win.document.getElementById('gallery-controls').hidden, false);
+      assert.equal(f.win.document.getElementById('private-gallery').hidden, false);
+      assert.equal(f.win.document.getElementById('gallery-style').value, style);
+      assert.deepEqual(f.mounts, ['instagram']);
+      assert.equal(f.attachConfigs.length, 1);
+      assert.equal(f.attachConfigs[0].effect, style); assert.equal(f.attachConfigs[0].motionMode, mode);
+      assert.deepEqual(f.players[0].modes, [], 'initial preference belongs to attach, not a later setter');
+      const before = motionSnapshot(f);
+      await f.win.OrigamiAuthBeta.flow.sync();
+      assert.equal(f.lifecycle.mount, before.lifecycle.mount);
+      assert.equal(f.lifecycle.attach, before.lifecycle.attach);
+      assert.equal(f.lifecycle.viewer, before.lifecycle.viewer);
+      assertMotionControl(f, true, mode);
+    }
+  });
+
+  test(`${style} changes motion live without stopping source, remounting, viewer or auth work`, async t => {
+    const {boot} = require('../beta/auth-client.js');
+    const f = motionDom(t, '/?library=instagram', {style, motion: 'auto', remembered: 'instagram'});
+    await boot(f.win);
+    const gallery = f.win.document.getElementById('private-gallery');
+    const target = f.win.jQuery(gallery), source = target.data('shiftingtiles-source');
+    const player = target.data('shiftingtiles-playback'), photo = gallery.firstChild;
+    const before = motionSnapshot(f), href = f.win.location.href;
+    const libraryOptions = Array.from(f.win.document.getElementById('gallery-library').options, option => option.value);
+    const modes = ['none', 'full', 'auto', 'full'];
+    for (const mode of modes) {
+      changeSelect(f, 'gallery-motion', mode);
+      await new Promise(resolve => setImmediate(resolve));
+      assertMotionControl(f, true, mode);
+      assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), mode);
+      assert.equal(f.win.localStorage.getItem('origami-gallery-style'), style);
+      assert.equal(f.win.sessionStorage.getItem('origami-beta-oauth-library'), 'instagram');
+      assert.equal(f.win.document.getElementById('gallery-library').value, 'instagram');
+      assert.deepEqual(Array.from(f.win.document.getElementById('gallery-library').options, option => option.value), libraryOptions);
+      assert.equal(f.win.document.getElementById('gallery-style').value, style);
+      assert.equal(gallery.dataset.galleryStyle, style);
+      assert.equal(f.win.location.href, href);
+      assert.equal(target.data('shiftingtiles-source'), source);
+      assert.equal(target.data('shiftingtiles-playback'), player);
+      assert.equal(gallery.firstChild, photo);
+      assert.deepEqual(motionSnapshot(f), before);
+      assert.equal(gallery.hidden, false);
+    }
+    assert.deepEqual(player.modes, modes);
+    assert.deepEqual(Array.from({length: f.win.localStorage.length}, (_, i) => f.win.localStorage.key(i)).sort(),
+      ['origami-gallery-motion', 'origami-gallery-style']);
+  });
+}
+
+for (const style of nonMotionStyles) {
+  test(`${style} hides and disables motion without erasing the remembered mode`, async t => {
+    const {boot} = require('../beta/auth-client.js');
+    const f = motionDom(t, '/?library=instagram', {style, motion: 'none'});
+    await boot(f.win);
+    assertMotionControl(f, false, 'none');
+    assert.equal(f.win.document.getElementById('private-gallery').hidden, false);
+    assert.equal(f.win.document.getElementById('gallery-controls').hidden, false);
+    assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), 'none');
+    assert.deepEqual(f.mounts, ['instagram']);
+    changeSelect(f, 'gallery-style', 'tiles');
+    assertMotionControl(f, true, 'none');
+    assert.equal(f.attachConfigs.at(-1).effect, 'tiles');
+    assert.equal(f.attachConfigs.at(-1).motionMode, 'none');
+  });
+}
+
+test('switching among all twelve styles retains the live mode and the selected library', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  for (const mode of ['full', 'none']) {
+    const f = motionDom(t, '/?library=mx2026', {style: 'tiles', motion: 'auto'});
+    await boot(f.win);
+    changeSelect(f, 'gallery-motion', mode);
+    const requests = f.requests.length, authCalls = f.authCalls.length;
+    const styles = [...motionStyles.slice(1), ...nonMotionStyles, 'tiles'];
+    for (const [index, style] of styles.entries()) {
+      changeSelect(f, 'gallery-style', style);
+      assertMotionControl(f, motionStyles.includes(style), mode);
+      assert.equal(f.win.document.getElementById('private-gallery').dataset.galleryStyle, style);
+      assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), mode);
+      assert.equal(f.win.localStorage.getItem('origami-gallery-style'), style);
+      assert.equal(f.win.document.getElementById('gallery-library').value, 'mx2026');
+      assert.equal(f.lifecycle.mount, index + 2);
+      assert.equal(f.lifecycle.stop, index + 1, 'style changes alone replace the source');
+      assert.equal(f.lifecycle.destroy, index + 1);
+      assert.equal(f.lifecycle.viewerDestroy, index + 1);
+      assert.equal(f.lifecycle.viewer, index + 2);
+      assert.equal(f.requests.length, requests); assert.equal(f.authCalls.length, authCalls);
+      if (style !== 'origami' && style !== 'mosaic') {
+        assert.equal(f.attachConfigs.at(-1).effect, style);
+        assert.equal(f.attachConfigs.at(-1).motionMode, mode);
+      }
+    }
+    assert.equal(f.mounts.every(id => id === 'mx2026'), true);
+    assert.equal(f.win.location.search, '?library=mx2026');
+  }
+});
+
+test('motion changes persist across reload without replacing style or library preferences', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t, '/?library=bing', {style: 'mobile', motion: 'auto', remembered: 'bing'});
+  await boot(f.win);
+  changeSelect(f, 'gallery-motion', 'none');
+  const reload = motionDom(t, f.win.location.pathname + f.win.location.search, {
+    style: f.win.localStorage.getItem('origami-gallery-style'),
+    motion: f.win.localStorage.getItem('origami-gallery-motion'),
+    remembered: f.win.sessionStorage.getItem('origami-beta-oauth-library')
+  });
+  await boot(reload.win);
+  assertMotionControl(reload, true, 'none');
+  assert.equal(reload.attachConfigs[0].effect, 'mobile');
+  assert.equal(reload.attachConfigs[0].motionMode, 'none');
+  assert.deepEqual(reload.mounts, ['bing']);
+  assert.equal(reload.win.sessionStorage.getItem('origami-beta-oauth-library'), 'bing');
+});
+
+test('missing and invalid stored motion boot as auto without changing style or library', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  for (const motion of [undefined, '', 'FULL', 'off', 'none ', '__proto__']) {
+    const f = motionDom(t, '/?library=bing', {style: 'classic', motion});
+    await boot(f.win);
+    assertMotionControl(f, true, 'auto');
+    assert.equal(f.attachConfigs[0].motionMode, 'auto');
+    assert.equal(f.attachConfigs[0].effect, 'classic');
+    assert.deepEqual(f.mounts, ['bing']);
+    changeSelect(f, 'gallery-motion', 'full');
+    assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), 'full');
+    assert.deepEqual(f.players[0].modes, ['full']);
+  }
+});
+
+test('blocked motion reads default to auto while live selection remains functional', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t, '/?library=instagram', {style: 'vintage', motion: 'full'});
+  const storage = f.win.localStorage;
+  Object.defineProperty(f.win, 'localStorage', {configurable: true, value: {
+    getItem(key) {if (key === 'origami-gallery-motion') throw Error('read blocked'); return storage.getItem(key);},
+    setItem(key, value) {storage.setItem(key, value);}
+  }});
+  await boot(f.win);
+  assertMotionControl(f, true, 'auto'); assert.equal(f.attachConfigs[0].motionMode, 'auto');
+  const before = motionSnapshot(f);
+  changeSelect(f, 'gallery-motion', 'none');
+  assertMotionControl(f, true, 'none'); assert.deepEqual(f.players[0].modes, ['none']);
+  assert.equal(storage.getItem('origami-gallery-motion'), 'none');
+  assert.deepEqual(motionSnapshot(f), before);
+});
+
+test('blocked writes preserve live motion and keep it through style changes in the same session', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t, '/?library=instagram', {style: 'panels', motion: 'full'});
+  const storage = f.win.localStorage;
+  Object.defineProperty(f.win, 'localStorage', {configurable: true, value: {
+    getItem: key => storage.getItem(key), setItem() {throw Error('quota or privacy restriction');}
+  }});
+  await boot(f.win);
+  assertMotionControl(f, true, 'full');
+  const before = motionSnapshot(f);
+  changeSelect(f, 'gallery-motion', 'none');
+  assertMotionControl(f, true, 'none'); assert.deepEqual(f.players[0].modes, ['none']);
+  assert.deepEqual(motionSnapshot(f), before);
+  assert.equal(storage.getItem('origami-gallery-motion'), 'full', 'failed persistence is not required for live use');
+  changeSelect(f, 'gallery-style', 'floating'); assertMotionControl(f, false, 'none');
+  changeSelect(f, 'gallery-style', 'mobile'); assertMotionControl(f, true, 'none');
+  assert.equal(f.attachConfigs.at(-1).motionMode, 'none');
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, false);
+  assert.equal(f.win.document.getElementById('gallery-library').value, 'instagram');
+});
+
+test('a throwing localStorage getter does not prevent mounting or in-session motion changes', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t);
+  Object.defineProperty(f.win, 'localStorage', {configurable: true, get() {throw Error('storage denied');}});
+  await boot(f.win);
+  assertMotionControl(f, false, 'auto');
+  changeSelect(f, 'gallery-style', 'tiles');
+  assertMotionControl(f, true, 'auto'); assert.equal(f.attachConfigs.at(-1).motionMode, 'auto');
+  const before = motionSnapshot(f);
+  changeSelect(f, 'gallery-motion', 'full');
+  assertMotionControl(f, true, 'full'); assert.deepEqual(f.players.at(-1).modes, ['full']);
+  assert.deepEqual(motionSnapshot(f), before);
+  changeSelect(f, 'gallery-style', 'mobile');
+  assertMotionControl(f, true, 'full'); assert.equal(f.attachConfigs.at(-1).motionMode, 'full');
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, false);
+  assert.equal(f.win.document.getElementById('gallery-library').value, 'instagram');
+});
+
+test('motion selection tolerates a playback without setMotionMode and never falls back to remounting', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t, '/', {style: 'tiles', motion: 'auto', withoutMotionSetter: true});
+  await boot(f.win);
+  const before = motionSnapshot(f);
+  changeSelect(f, 'gallery-motion', 'none');
+  assertMotionControl(f, true, 'none');
+  assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), 'none');
+  assert.deepEqual(motionSnapshot(f), before);
+});
+
+test('signed-out motion preferences never mount and leave Google and Microsoft OAuth unchanged', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  for (const style of motionStyles) {
+    const f = motionDom(t, '/auth/callback?code=unit-only', {
+      style, motion: 'full', remembered: 'mx2026', signedOut: true
+    });
+    await boot(f.win);
+    assertMotionControl(f, true, 'full', false);
+    assert.equal(f.win.document.getElementById('gallery-controls').hidden, true);
+    assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+    assert.equal(f.win.document.getElementById('gallery-style').disabled, true);
+    const before = motionSnapshot(f);
+    // Even a synthetic event on the disabled selector must not grant access.
+    changeSelect(f, 'gallery-motion', 'none');
+    assert.deepEqual(motionSnapshot(f), before);
+    assert.deepEqual(f.mounts, []); assert.deepEqual(f.attachConfigs, []);
+    assert.equal(f.win.location.pathname, '/'); assert.equal(f.win.location.search, '?library=mx2026');
+    for (const provider of ['google', 'azure']) {
+      await f.win.OrigamiAuthBeta.flow.signIn(provider);
+      assert.deepEqual(f.oauth.at(-1), {provider, options: {
+        redirectTo: f.origin + '/auth/callback', queryParams: {prompt: 'select_account'},
+        ...(provider === 'azure' ? {scopes: 'email'} : {})
+      }});
+      assert.equal(f.win.sessionStorage.getItem('origami-beta-oauth-library'), 'mx2026');
+      assert.equal(f.win.localStorage.getItem('origami-gallery-style'), style);
+      assert.equal(f.win.localStorage.getItem('origami-gallery-motion'), 'none');
+      assertMotionControl(f, true, 'none', false);
+      assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+      assert.deepEqual(f.mounts, []);
+    }
+    assert.equal(f.lifecycle.attach, 0); assert.equal(f.lifecycle.viewer, 0);
+  }
+});
+
+test('pending authorization disables motion and synthetic changes never mount a gallery', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  for (const style of motionStyles) {
+    const f = motionDom(t, '/', {style, motion: 'none', authorized: false});
+    await boot(f.win);
+    assertMotionControl(f, true, 'none', false);
+    assert.equal(f.win.document.getElementById('gallery-controls').hidden, true);
+    const before = motionSnapshot(f);
+    changeSelect(f, 'gallery-motion', 'full');
+    assert.deepEqual(motionSnapshot(f), before);
+    assert.equal(f.win.document.getElementById('gallery-motion').disabled, true);
+    assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+    assert.deepEqual(f.mounts, []);
+  }
+});
+
+test('signing out disables motion and later selector events cannot resurrect destroyed components', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  const f = motionDom(t, '/?library=instagram', {style: 'mobile', motion: 'full'});
+  await boot(f.win);
+  await f.win.OrigamiAuthBeta.flow.signOut();
+  assertMotionControl(f, true, 'full', false);
+  assert.equal(f.win.document.getElementById('gallery-controls').hidden, true);
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+  assert.equal(f.lifecycle.stop, 1); assert.equal(f.lifecycle.destroy, 1); assert.equal(f.lifecycle.viewerDestroy, 1);
+  const before = motionSnapshot(f);
+  changeSelect(f, 'gallery-motion', 'none');
+  await f.win.OrigamiAuthBeta.flow.sync();
+  assert.equal(f.lifecycle.mount, before.lifecycle.mount);
+  assert.equal(f.lifecycle.attach, before.lifecycle.attach);
+  assert.equal(f.lifecycle.stop, before.lifecycle.stop);
+  assert.equal(f.lifecycle.viewer, before.lifecycle.viewer);
+  assert.deepEqual(f.players[0].modes, []);
+  assertMotionControl(f, true, 'none', false);
+  assert.equal(f.win.document.getElementById('private-gallery').children.length, 0);
 });

@@ -43,7 +43,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .photo-effects.photo-effects--classic.effect-transitioning .effect-classic-entering {
+    .photo-effects.photo-effects--classic:not(.effect-motion-full).effect-transitioning .effect-classic-entering {
         animation: none;
         opacity: 1;
     }

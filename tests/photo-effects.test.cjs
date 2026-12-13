@@ -11,21 +11,23 @@ const TRANSITION = 80;
 const LOAD_TIMEOUT = 4000;
 const FINISH_TIMEOUT = TRANSITION + 100;
 const EFFECTS = ['kenburns', 'panels', 'floating', 'classic', 'cube', 'scrapbook', 'mobile', 'wall', 'vintage', 'tiles'];
+const SELECTABLE_MOTION = ['tiles', 'vintage', 'panels', 'classic', 'mobile', 'wall'];
 const MAX_VISIBLE = {kenburns: 1, panels: 4, floating: 3, classic: 1, cube: 1, scrapbook: 3, mobile: 5, wall: 12, vintage: 5, tiles: 6};
 const source = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const photos = (count, directory = 'effects') =>
   Array.from({length: count}, (_, index) => `photos/${directory}/photo-${index}.jpg`);
 
 // Only scalar snapshots are retained by this spy, never cards or item objects.
-function descriptorSpy(maxVisible) {
+function descriptorSpy(maxVisible, delegate) {
   const calls = {create: 0, layout: 0, transition: 0, settle: 0, destroy: 0};
   const state = {calls, lastLayout: null, lastTransition: null, lastSettle: null};
   const descriptor = {
     create(context) {
       calls.create++;
       state.duration = context.duration;
+      const real = delegate && delegate.create(context);
       return {
-        maxVisible,
+        maxVisible: real ? real.maxVisible : maxVisible,
         layout(items) {
           calls.layout++;
           state.lastLayout = {
@@ -33,6 +35,7 @@ function descriptorSpy(maxVisible) {
             width: context.gallery.clientWidth,
             height: context.gallery.clientHeight
           };
+          if (real) real.layout(items);
         },
         transition(change) {
           calls.transition++;
@@ -45,9 +48,13 @@ function descriptorSpy(maxVisible) {
             outgoingInert: change.outgoing.card.hasAttribute('inert'),
             outgoingHidden: change.outgoing.card.getAttribute('aria-hidden')
           };
+          if (real) real.transition(change);
         },
-        settle(items) { calls.settle++; state.lastSettle = Array.from(items, item => item.url); },
-        destroy() { calls.destroy++; }
+        settle(items) {
+          calls.settle++; state.lastSettle = Array.from(items, item => item.url);
+          if (real) real.settle(items);
+        },
+        destroy() { calls.destroy++; if (real) real.destroy(); }
       };
     }
   };
@@ -62,12 +69,29 @@ function fixture(t, count = 20, options = {}) {
   w.eval(source('jquery-1.8.3.js'));
   const $ = w.jQuery, gallery = $('.gallery'), element = gallery[0];
   const effect = options.effect || 'panels', maxVisible = MAX_VISIBLE[effect];
-  const spy = descriptorSpy(maxVisible);
+  const transitionMs = options.transitionMs || TRANSITION;
   let hidden = false, nextTimer = 0, maximumInFlight = 0, closed = false;
   let width = 1200, height = 800;
   const timers = new Map(), requests = [], inFlight = new Set(), events = [];
   const resizeListeners = new Set(), observers = [], mediaQueries = [], maps = [];
+  const motionListeners = new Set(), motionListenerCalls = [];
   const motion = {matches: !!options.reducedMotion, media: '(prefers-reduced-motion: reduce)'};
+  function motionListener(action, api, type, listener) {
+    motionListenerCalls.push({action, api, type, listener});
+    assert.equal(type, 'change');
+    if (action === 'add') motionListeners.add(listener);
+    else motionListeners.delete(listener);
+  }
+  if (options.mediaAPI === 'legacy') {
+    motion.addListener = listener => motionListener('add', 'legacy', 'change', listener);
+    motion.removeListener = listener => motionListener('remove', 'legacy', 'change', listener);
+  } else if (options.mediaAPI !== 'none') {
+    motion.addEventListener = (type, listener) => motionListener('add', 'modern', type, listener);
+    motion.removeEventListener = (type, listener) => motionListener('remove', 'modern', type, listener);
+    // Both APIs exist in modern browsers: the engine must prefer the modern pair.
+    motion.addListener = listener => motionListener('add', 'legacy', 'change', listener);
+    motion.removeListener = listener => motionListener('remove', 'legacy', 'change', listener);
+  }
   Object.defineProperty(w.document, 'hidden', {configurable: true, get: () => hidden});
   Object.defineProperty(element, 'clientWidth', {configurable: true, get: () => width});
   Object.defineProperty(element, 'clientHeight', {configurable: true, get: () => height});
@@ -119,6 +143,7 @@ function fixture(t, count = 20, options = {}) {
   w.eval(source('album-queue.js'));
   w.eval(source('beta/photo-effects.js'));
   if (options.real) w.eval(source(`beta/effects/${effect}.js`));
+  const spy = descriptorSpy(maxVisible, options.real && w.OrigamiEffectStyles[effect]);
   for (const name of ['st-image-ready', 'st-initial-ready', 'st-animate-before', 'st-animate',
     'st-animate-after', 'st-galleryrestart', 'st-preload-cancelled', 'st-layout-updated']) {
     gallery.on(name, () => events.push(name));
@@ -138,8 +163,8 @@ function fixture(t, count = 20, options = {}) {
   const images = options.images || photos(count);
   const api = w.OrigamiEffects.attach({
     window: w, gallery: options.domGallery ? element : gallery, images, effect,
-    descriptor: options.real ? undefined : spy.descriptor,
-    intervalMs: INTERVAL, transitionMs: TRANSITION, loadTimeoutMs: LOAD_TIMEOUT
+    descriptor: spy.descriptor, motionMode: options.motionMode,
+    intervalMs: INTERVAL, transitionMs, loadTimeoutMs: LOAD_TIMEOUT
   });
   function runTimer(ms) {
     const entry = [...timers.entries()].find(([, timer]) => timer.ms === ms);
@@ -166,6 +191,7 @@ function fixture(t, count = 20, options = {}) {
   t.after(close);
   return {
     dom, w, $, gallery, element, source: images, api, effect, maxVisible, spy: spy.state,
+    transitionMs, motionListeners, motionListenerCalls,
     timers, requests, inFlight, events, resizeListeners, observers, mediaQueries, motion, maps,
     cards: () => Array.from(element.querySelectorAll('.effect-card')),
     nominalTimers: () => [...timers.values()].filter(timer => timer.ms === INTERVAL),
@@ -176,7 +202,15 @@ function fixture(t, count = 20, options = {}) {
       inFlight.delete(request); request.onerror();
     },
     tick() { runTimer(INTERVAL); },
-    finish() { if (api.stats().animating) runTimer(FINISH_TIMEOUT); },
+    finish() {
+      if (api.stats().animating) {
+        runTimer((api.stats().effectiveMotion === 'fade' ? Math.min(transitionMs, 400) : transitionMs) + 100);
+      }
+    },
+    setReducedMotion(value) {
+      motion.matches = value;
+      for (const listener of [...motionListeners]) listener({type: 'change', matches: value, media: motion.media});
+    },
     update(next) { gallery.trigger('st-photos-update', [next]); },
     resize(nextWidth = width, nextHeight = height) {
       width = nextWidth; height = nextHeight;
@@ -190,6 +224,30 @@ const occurrences = (f, event) => f.events.filter(value => value === event).leng
 const callbacks = f => f.requests.filter(request => request.onload).map(request => [request.onload, request.onerror]);
 const invokeLate = pairs => pairs.forEach(([load, error]) => { load(); error(); });
 async function mutations() { await Promise.resolve(); await Promise.resolve(); }
+
+function assertMotion(f, mode, effective) {
+  assert.equal(f.api.stats().motionMode, mode);
+  assert.equal(f.api.stats().effectiveMotion, effective);
+  assert.equal(f.gallery.hasClass('effect-motion-full'), mode === 'full');
+  assert.equal(f.gallery.hasClass('effect-motion-none'), effective === 'none');
+  assert.equal(f.gallery.hasClass('effect-reduced-fade'), effective === 'fade');
+}
+
+function assertTimers(f, delays) {
+  assert.deepEqual([...f.timers.values()].map(timer => timer.ms).sort((a, b) => a - b),
+    delays.slice().sort((a, b) => a - b), 'there must be exactly the expected bounded timers');
+}
+
+function photoSnapshot(f) {
+  const state = f.api.stats();
+  return {
+    urls: visible(f), cards: f.cards().filter(card => !card.classList.contains('effect-outgoing')),
+    requests: f.requests.length, albumSize: state.albumSize, seenCount: state.seenCount,
+    cycle: state.cycle, reservedCount: state.reservedCount, pendingLoads: state.pendingLoads,
+    loading: state.loading, initialReady: occurrences(f, 'st-initial-ready'),
+    cancelled: occurrences(f, 'st-preload-cancelled')
+  };
+}
 
 function assertPhotos(f) {
   const state = f.api.stats(), urls = visible(f), cards = f.cards();
@@ -569,6 +627,7 @@ for (const phase of ['initial', 'idle', 'pending', 'active']) {
     assert.ok(playbackHandlers(f, f.element).length > 0);
     assert.ok(playbackHandlers(f, f.w.document).length > 0);
     assert.equal(f.resizeListeners.size, 1);
+    assert.equal(f.motionListeners.size, 1);
     assert.ok(f.observers.some(observer => observer.connected));
     f.api.destroy(); f.api.destroy();
     const count = f.requests.length, eventCount = f.events.length;
@@ -577,6 +636,7 @@ for (const phase of ['initial', 'idle', 'pending', 'active']) {
     assert.equal(playbackHandlers(f, f.element).length, 0);
     assert.equal(playbackHandlers(f, f.w.document).length, 0);
     assert.equal(f.resizeListeners.size, 0);
+    assert.equal(f.motionListeners.size, 0);
     assert.ok(f.observers.every(observer => !observer.connected));
     invokeLate(late); staleTimers.forEach(callback => callback());
     f.update(f.source); f.pause('document hidden', true); f.pause('document hidden', false);
@@ -595,7 +655,11 @@ for (const phase of ['initial', 'idle', 'pending', 'active']) {
     assertPhotos(f);
     assert.equal(f.gallery.hasClass('photo-effects'), false);
     assert.equal(f.gallery.hasClass('effect-transitioning'), false);
+    assert.equal(f.gallery.hasClass('effect-motion-full'), false);
+    assert.equal(f.gallery.hasClass('effect-motion-none'), false);
+    assert.equal(f.gallery.hasClass('effect-reduced-fade'), false);
     assert.equal(f.element.style.getPropertyValue('--effect-transition-duration'), '');
+    assert.equal(f.element.style.getPropertyValue('--effect-fade-duration'), '');
   });
 }
 
@@ -664,13 +728,39 @@ for (const kind of ['document hidden', 'gallery hidden', 'gallery inert']) {
   });
 }
 
-for (const effect of ['panels', 'classic', 'mobile', 'wall', 'vintage', 'tiles']) {
-  test(`${effect}: reduced motion commits and settles without strategy transitions or a finish timer`, t => {
+for (const effect of EFFECTS) {
+  const selectable = SELECTABLE_MOTION.includes(effect);
+  test(`${effect}: reduced motion ${selectable ? 'uses a temporary opacity fade' : 'commits and settles without a finish timer'} without strategy transitions`, t => {
     const f = fixture(t, 20, {effect, reducedMotion: true});
     f.ready();
+    assert.equal(f.api.stats().motionMode, 'auto');
+    assert.equal(f.api.stats().effectiveMotion, selectable ? 'fade' : 'none');
     for (let index = 0; index < 6; index++) {
+      const outgoing = f.cards().find(card => f.$(card.firstElementChild).data('st-photo-url') === visible(f)[index % f.maxVisible]);
       f.tick(); f.ready();
       assertPhotos(f);
+      if (selectable) {
+        assertMotion(f, 'auto', 'fade');
+        assert.equal(f.api.stats().animating, true);
+        assert.equal(f.gallery.hasClass('effect-transitioning'), true);
+        assert.equal(outgoing.isConnected, true);
+        assert.equal(outgoing.classList.contains('effect-outgoing'), true);
+        assert.equal(outgoing.hasAttribute('inert'), true);
+        assert.equal(outgoing.getAttribute('aria-hidden'), 'true');
+        const incoming = f.element.querySelector('.effect-incoming');
+        assert.ok(incoming, 'the opacity-only incoming class must exist during the fade');
+        assert.equal(f.element.querySelectorAll('.effect-incoming').length, 1);
+        assert.equal(f.element.style.getPropertyValue('--effect-fade-duration'), `${TRANSITION}ms`);
+        assert.equal(f.spy.calls.transition, 0);
+        assert.equal(f.spy.calls.settle, index + 1);
+        assert.equal(f.nominalTimers().length, 0);
+        assertTimers(f, [FINISH_TIMEOUT]);
+        f.finish();
+        assert.equal(outgoing.isConnected, false);
+        assert.equal(incoming.isConnected, true);
+        assert.equal(incoming.classList.contains('effect-incoming'), false);
+        assertPhotos(f);
+      }
       assert.equal(f.api.stats().animating, false);
       assert.equal(f.gallery.hasClass('effect-transitioning'), false);
       assert.equal(f.cards().some(card => card.classList.contains('effect-outgoing')), false);
@@ -681,7 +771,7 @@ for (const effect of ['panels', 'classic', 'mobile', 'wall', 'vintage', 'tiles']
     assert.equal(f.spy.calls.settle, 7);
     assert.equal(occurrences(f, 'st-animate-before'), 6);
     assert.equal(occurrences(f, 'st-animate-after'), 6);
-    assert.equal(occurrences(f, 'st-animate'), 0);
+    assert.equal(occurrences(f, 'st-animate'), selectable ? 6 : 0);
   });
 
   test(`${effect}: resize finishes the transition and recalculates layout at the final dimensions`, t => {
@@ -707,6 +797,399 @@ for (const effect of ['panels', 'classic', 'mobile', 'wall', 'vintage', 'tiles']
     assert.equal(occurrences(f, 'st-animate-after'), 1);
     assert.equal(f.nominalTimers().length, 1);
     assertPhotos(f);
+  });
+}
+
+const ENTERING_CLASS = {
+  tiles: 'tiles-entering', vintage: 'vintage-entering', panels: 'panels-entering',
+  classic: 'effect-classic-entering', mobile: 'mobile-entering', wall: 'wall-entering'
+};
+
+for (const effect of SELECTABLE_MOTION) {
+  test(`real ${effect}: auto reduced fade is capped at 400ms and remains bounded across replacements`, t => {
+    const f = fixture(t, 443, {effect, real: true, reducedMotion: true, transitionMs: 1600, trackMaps: true});
+    f.ready();
+    assertMotion(f, 'auto', 'fade');
+    assert.equal(f.element.style.getPropertyValue('--effect-transition-duration'), '1600ms');
+    assert.equal(f.element.style.getPropertyValue('--effect-fade-duration'), '400ms');
+    for (let index = 0; index < 12; index++) {
+      const before = visible(f), oldCards = f.cards();
+      f.tick(); f.ready();
+      const outgoing = f.element.querySelector('.effect-outgoing');
+      const incoming = f.element.querySelector('.effect-incoming');
+      assert.ok(outgoing && incoming);
+      assert.ok(oldCards.includes(outgoing));
+      assert.equal(before.includes(f.$(incoming.firstElementChild).data('st-photo-url')), false);
+      assert.equal(f.api.stats().animating, true);
+      assert.equal(f.api.frame(), false);
+      assert.equal(f.spy.calls.transition, 0, 'opacity fade must never invoke the real strategy transition');
+      assert.equal(f.cards().some(card => card.classList.contains(ENTERING_CLASS[effect])), false);
+      assertTimers(f, [500]);
+      assertPhotos(f);
+      const timers = [...f.timers.entries()], events = f.events.slice(), layout = f.spy.calls.layout;
+      f.setReducedMotion(true); f.api.setMotionMode('auto');
+      assert.deepEqual([...f.timers.entries()], timers, 'redundant preferences must not restart the finish timer');
+      assert.deepEqual(f.events, events);
+      assert.equal(f.spy.calls.layout, layout);
+      f.runTimer(500);
+      assert.equal(outgoing.isConnected, false);
+      assert.equal(incoming.isConnected, true);
+      assert.equal(incoming.classList.contains('effect-incoming'), false);
+      assert.equal(f.element.querySelector('.effect-outgoing'), null);
+      assert.equal(f.api.stats().animating, false);
+      assert.equal(retainedDetachedNodes(f.maps).size, 0);
+      assertTimers(f, [INTERVAL]);
+      assertPhotos(f);
+    }
+    assert.equal(f.spy.calls.transition, 0);
+    assert.equal(f.spy.calls.settle, 13);
+    assert.equal(occurrences(f, 'st-animate-before'), 12);
+    assert.equal(occurrences(f, 'st-animate'), 12);
+    assert.equal(occurrences(f, 'st-animate-after'), 12);
+  });
+
+  test(`real ${effect}: explicit full ignores OS reduce and preserves normal strategy duration and classes`, t => {
+    const f = fixture(t, 20, {effect, real: true, reducedMotion: true, motionMode: 'full', transitionMs: 1600});
+    f.ready();
+    assertMotion(f, 'full', 'full');
+    const oldCards = f.cards();
+    f.api.frame(); f.ready();
+    assert.equal(f.spy.calls.transition, 1);
+    assert.equal(f.spy.lastTransition.reduced, false);
+    assert.ok(f.element.querySelector(`.${ENTERING_CLASS[effect]}`));
+    assert.equal(f.element.querySelector('.effect-incoming'), null);
+    assertTimers(f, [1700]);
+    const state = photoSnapshot(f), timers = [...f.timers.entries()], events = f.events.slice();
+    for (const reduced of [false, true, true, false]) {
+      f.setReducedMotion(reduced); f.api.setMotionMode('full');
+      assertMotion(f, 'full', 'full');
+      assert.equal(f.api.stats().animating, true);
+      assert.deepEqual(photoSnapshot(f), state);
+      assert.deepEqual([...f.timers.entries()], timers);
+      assert.deepEqual(f.events, events);
+    }
+    f.finish();
+    assert.equal(oldCards.filter(card => !card.isConnected).length, 1);
+    assert.equal(f.element.querySelector(`.${ENTERING_CLASS[effect]}`), null);
+    assert.equal(occurrences(f, 'st-animate-after'), 1);
+    assertTimers(f, [INTERVAL]);
+    assertPhotos(f);
+  });
+
+  test(`real ${effect}: explicit none advances photos and settles immediately without any transition`, t => {
+    const f = fixture(t, 443, {effect, real: true, motionMode: 'none', reducedMotion: true, trackMaps: true});
+    f.ready();
+    assertMotion(f, 'none', 'none');
+    for (let index = 0; index < 12; index++) {
+      const before = visible(f), oldCards = f.cards();
+      f.tick(); f.ready();
+      const after = assertPhotos(f);
+      assert.equal(after.filter(url => !before.includes(url)).length, 1);
+      assert.equal(oldCards.filter(card => !card.isConnected).length, 1);
+      assert.equal(f.api.stats().animating, false);
+      assert.equal(f.gallery.hasClass('effect-transitioning'), false);
+      assert.equal(f.element.querySelector('.effect-incoming, .effect-outgoing'), null);
+      assert.equal(f.element.querySelector(`.${ENTERING_CLASS[effect]}`), null);
+      assert.equal(f.spy.calls.transition, 0);
+      assert.equal(f.spy.calls.settle, index + 2);
+      assert.equal(occurrences(f, 'st-animate'), 0);
+      assert.equal(occurrences(f, 'st-animate-after'), index + 1);
+      assert.equal(retainedDetachedNodes(f.maps).size, 0);
+      assertTimers(f, [INTERVAL]);
+      const state = photoSnapshot(f), timers = [...f.timers.entries()], events = f.events.slice();
+      f.setReducedMotion(index % 2 === 0); f.api.setMotionMode('none');
+      assertMotion(f, 'none', 'none');
+      assert.deepEqual(photoSnapshot(f), state);
+      assert.deepEqual([...f.timers.entries()], timers);
+      assert.deepEqual(f.events, events);
+    }
+    assert.equal(occurrences(f, 'st-animate-before'), 12);
+    assert.equal(occurrences(f, 'st-initial-ready'), 1);
+  });
+
+  for (const mediaAPI of ['modern', 'legacy']) {
+    test(`real ${effect}: ${mediaAPI} OS preference changes finish active motion without resetting photos or history`, t => {
+      const f = fixture(t, 20, {effect, real: true, mediaAPI});
+      f.ready();
+      assertMotion(f, 'auto', 'full');
+      assert.equal(f.motionListeners.size, 1);
+      assert.equal(f.motionListenerCalls.length, 1);
+      assert.equal(f.motionListenerCalls[0].api, mediaAPI);
+      assert.equal(f.motionListenerCalls[0].action, 'add');
+      f.api.frame(); f.ready();
+      const firstState = photoSnapshot(f), firstOutgoing = f.element.querySelector('.effect-outgoing');
+      const staleFinish = [...f.timers.values()][0].fn;
+      assert.equal(f.spy.calls.transition, 1);
+      f.setReducedMotion(true);
+      assertMotion(f, 'auto', 'fade');
+      assert.deepEqual(photoSnapshot(f), firstState);
+      assert.equal(firstOutgoing.isConnected, false);
+      assert.equal(f.api.stats().animating, false);
+      assert.equal(occurrences(f, 'st-animate-after'), 1);
+      assertTimers(f, [INTERVAL]);
+      const timers = [...f.timers.entries()], events = f.events.slice();
+      f.setReducedMotion(true); staleFinish();
+      assert.deepEqual([...f.timers.entries()], timers);
+      assert.deepEqual(f.events, events);
+      f.tick(); f.ready();
+      const secondState = photoSnapshot(f), incoming = f.element.querySelector('.effect-incoming');
+      const secondOutgoing = f.element.querySelector('.effect-outgoing');
+      assert.ok(incoming);
+      assert.equal(f.spy.calls.transition, 1);
+      assertTimers(f, [FINISH_TIMEOUT]);
+      f.setReducedMotion(false);
+      assertMotion(f, 'auto', 'full');
+      assert.deepEqual(photoSnapshot(f), secondState);
+      assert.equal(secondOutgoing.isConnected, false);
+      assert.equal(incoming.isConnected, true);
+      assert.equal(incoming.classList.contains('effect-incoming'), false);
+      assert.equal(occurrences(f, 'st-animate-after'), 2);
+      assertTimers(f, [INTERVAL]);
+      f.tick(); f.ready();
+      assert.equal(f.spy.calls.transition, 2, 'auto returns to the unmodified full strategy after OS reduce is disabled');
+      assert.ok(f.element.querySelector(`.${ENTERING_CLASS[effect]}`));
+      f.finish();
+      assertPhotos(f);
+      assert.equal(occurrences(f, 'st-initial-ready'), 1);
+      f.api.destroy(); f.api.destroy();
+      assert.equal(f.motionListeners.size, 0);
+      assert.equal(f.motionListenerCalls.length, 2);
+      assert.equal(f.motionListenerCalls[1].api, mediaAPI);
+      assert.equal(f.motionListenerCalls[1].action, 'remove');
+      assert.equal(f.motionListenerCalls[1].listener, f.motionListenerCalls[0].listener);
+      assertTimers(f, []);
+    });
+  }
+
+  test(`real ${effect}: live setter normalizes invalid values, finishes active motion and never resets photos`, t => {
+    const f = fixture(t, 20, {effect, real: true, reducedMotion: true, motionMode: 'invalid'});
+    f.ready();
+    assert.equal(typeof f.api.setMotionMode, 'function');
+    assertMotion(f, 'auto', 'fade');
+    const idle = photoSnapshot(f);
+    f.api.setMotionMode('full');
+    assertMotion(f, 'full', 'full');
+    assert.deepEqual(photoSnapshot(f), idle);
+    assertTimers(f, [INTERVAL]);
+    f.tick(); f.ready();
+    const fullState = photoSnapshot(f), outgoing = f.element.querySelector('.effect-outgoing');
+    f.api.setMotionMode('none');
+    assertMotion(f, 'none', 'none');
+    assert.deepEqual(photoSnapshot(f), fullState);
+    assert.equal(outgoing.isConnected, false);
+    assert.equal(f.api.stats().animating, false);
+    assert.equal(occurrences(f, 'st-animate-after'), 1);
+    assertTimers(f, [INTERVAL]);
+    f.api.setMotionMode(null);
+    assertMotion(f, 'auto', 'fade');
+    assert.deepEqual(photoSnapshot(f), fullState);
+    f.tick(); f.ready();
+    const fadeState = photoSnapshot(f), incoming = f.element.querySelector('.effect-incoming');
+    const timers = [...f.timers.entries()], events = f.events.slice();
+    assert.ok(incoming);
+    for (const value of ['invalid', undefined, null, {}, 1]) {
+      f.api.setMotionMode(value);
+      assertMotion(f, 'auto', 'fade');
+      assert.equal(f.api.stats().animating, true);
+      assert.deepEqual(photoSnapshot(f), fadeState);
+      assert.deepEqual([...f.timers.entries()], timers);
+      assert.deepEqual(f.events, events);
+    }
+    f.api.setMotionMode('full');
+    assertMotion(f, 'full', 'full');
+    assert.deepEqual(photoSnapshot(f), fadeState);
+    assert.equal(incoming.classList.contains('effect-incoming'), false);
+    assert.equal(incoming.isConnected, true);
+    assert.equal(occurrences(f, 'st-animate-after'), 2);
+    assert.equal(f.spy.calls.transition, 1);
+    assertTimers(f, [INTERVAL]);
+    f.api.setMotionMode(undefined);
+    assertMotion(f, 'auto', 'fade');
+    assert.deepEqual(photoSnapshot(f), fadeState);
+    assert.equal(occurrences(f, 'st-initial-ready'), 1);
+    assertPhotos(f);
+    f.api.destroy();
+    const destroyed = photoSnapshot(f), eventCount = f.events.length, calls = {...f.spy.calls};
+    for (const value of ['full', 'none', 'auto', 'invalid']) f.api.setMotionMode(value);
+    assert.deepEqual(photoSnapshot(f), destroyed);
+    assert.equal(f.events.length, eventCount);
+    assert.deepEqual(f.spy.calls, calls);
+    assert.equal(f.motionListeners.size, 0);
+    assert.equal(f.gallery.hasClass('effect-motion-full'), false);
+    assert.equal(f.gallery.hasClass('effect-motion-none'), false);
+    assert.equal(f.gallery.hasClass('effect-reduced-fade'), false);
+    assert.equal(f.element.style.getPropertyValue('--effect-fade-duration'), '');
+    assertTimers(f, []);
+  });
+
+  test(`${effect}: mode and OS changes preserve initial and replacement preloads without cancellation`, t => {
+    for (const phase of ['initial', 'replacement']) {
+      const f = fixture(t, 20, {effect, reducedMotion: true, motionMode: 'full'});
+      if (phase === 'replacement') { f.ready(); f.api.frame(); }
+      const state = photoSnapshot(f), timers = [...f.timers.entries()], late = callbacks(f);
+      assert.equal(f.api.stats().loading, true);
+      assertTimers(f, [LOAD_TIMEOUT]);
+      f.api.setMotionMode('none');
+      assertMotion(f, 'none', 'none');
+      f.api.setMotionMode('invalid');
+      f.setReducedMotion(false); f.setReducedMotion(true);
+      assertMotion(f, 'auto', 'fade');
+      assert.deepEqual(photoSnapshot(f), state);
+      assert.deepEqual(callbacks(f), late, 'mode changes must not dispose or replace pending Image callbacks');
+      assert.deepEqual([...f.timers.entries()], timers);
+      f.ready();
+      assertPhotos(f);
+      assert.equal(f.api.stats().loading, false);
+      assert.equal(f.api.stats().reservedCount, 0);
+      assert.equal(occurrences(f, 'st-preload-cancelled'), 0);
+      if (phase === 'replacement') {
+        assert.equal(f.api.stats().animating, true);
+        assert.ok(f.element.querySelector('.effect-incoming'));
+        assert.equal(f.spy.calls.transition, 0);
+        f.finish();
+      }
+      assertTimers(f, [INTERVAL]);
+    }
+  });
+
+  for (const motionMode of ['full', 'auto']) {
+    test(`real ${effect}: repeated same-size resize leaves ${motionMode === 'auto' ? 'fade' : 'full'} motion active and does not relayout or emit events`, t => {
+      const f = fixture(t, 20, {effect, real: true, motionMode, reducedMotion: true});
+      f.ready();
+      const idleCalls = {...f.spy.calls}, idleEvents = f.events.slice(), idleTimers = [...f.timers.entries()];
+      for (let index = 0; index < 4; index++) f.resize();
+      assert.deepEqual(f.spy.calls, idleCalls);
+      assert.deepEqual(f.events, idleEvents);
+      assert.deepEqual([...f.timers.entries()], idleTimers);
+      f.api.frame(); f.ready();
+      const state = photoSnapshot(f), outgoing = f.element.querySelector('.effect-outgoing');
+      const calls = {...f.spy.calls}, events = f.events.slice(), timers = [...f.timers.entries()];
+      const markup = f.element.innerHTML;
+      for (let index = 0; index < 10; index++) {
+        f.resize();
+        assert.equal(f.api.stats().animating, true);
+        assert.equal(outgoing.isConnected, true);
+        assert.deepEqual(photoSnapshot(f), state);
+        assert.deepEqual(f.spy.calls, calls);
+        assert.deepEqual(f.events, events);
+        assert.deepEqual([...f.timers.entries()], timers);
+        assert.equal(f.element.innerHTML, markup, 'a duplicate resize must not restart real strategy classes or geometry');
+      }
+      f.resize(640, 800);
+      assert.equal(f.api.stats().animating, false);
+      assert.equal(outgoing.isConnected, false);
+      assert.deepEqual(photoSnapshot(f), state);
+      assert.equal(f.spy.calls.layout, calls.layout + 1);
+      assert.equal(f.spy.calls.settle, calls.settle + 1);
+      assert.equal(f.spy.lastLayout.width, 640);
+      assert.equal(f.spy.lastLayout.height, 800);
+      assert.equal(occurrences(f, 'st-layout-updated'), 1);
+      assert.equal(occurrences(f, 'st-animate-after'), 1);
+      assertTimers(f, [INTERVAL]);
+      const realResizeTimers = [...f.timers.entries()];
+      f.resize(640, 800); f.resize(640, 800);
+      assert.equal(f.spy.calls.layout, calls.layout + 1);
+      assert.equal(occurrences(f, 'st-layout-updated'), 1);
+      assert.deepEqual([...f.timers.entries()], realResizeTimers);
+      f.resize(640, 960);
+      assert.equal(f.spy.calls.layout, calls.layout + 2);
+      assert.equal(f.spy.calls.settle, calls.settle + 1);
+      assert.equal(f.spy.lastLayout.height, 960);
+      assert.equal(occurrences(f, 'st-layout-updated'), 2);
+      assert.equal(occurrences(f, 'st-animate-after'), 1);
+      assertTimers(f, [INTERVAL]);
+      assertPhotos(f);
+    });
+  }
+}
+
+for (const mediaAPI of ['modern', 'legacy']) {
+  for (const phase of ['initial', 'idle', 'pending', 'active']) {
+    test(`${mediaAPI} motion listener cleanup during ${phase} removes the exact callback once and rejects late work`, t => {
+      const f = fixture(t, 20, {effect: 'panels', real: true, mediaAPI, reducedMotion: true});
+      if (phase !== 'initial') f.ready();
+      if (phase === 'pending' || phase === 'active') f.api.frame();
+      if (phase === 'active') f.ready();
+      const late = callbacks(f), staleTimers = [...f.timers.values()].map(timer => timer.fn);
+      assert.equal(f.motionListeners.size, 1);
+      assert.equal(f.motionListenerCalls.length, 1);
+      const registration = f.motionListenerCalls[0];
+      assert.equal(registration.action, 'add');
+      assert.equal(registration.api, mediaAPI);
+      assert.equal(registration.type, 'change');
+      assert.equal(typeof registration.listener, 'function');
+      f.api.destroy(); f.api.destroy();
+      assert.equal(f.motionListeners.size, 0);
+      assert.equal(f.motionListenerCalls.length, 2);
+      assert.deepEqual(f.motionListenerCalls[1], {...registration, action: 'remove'});
+      assert.equal(f.spy.calls.destroy, 1);
+      assert.equal(f.resizeListeners.size, 0);
+      assert.equal(playbackHandlers(f, f.element).length, 0);
+      assert.equal(playbackHandlers(f, f.w.document).length, 0);
+      assert.ok(f.observers.every(observer => !observer.connected));
+      assert.equal(f.element.style.getPropertyValue('--effect-transition-duration'), '');
+      assert.equal(f.element.style.getPropertyValue('--effect-fade-duration'), '');
+      assert.equal(f.gallery.hasClass('effect-motion-full'), false);
+      assert.equal(f.gallery.hasClass('effect-motion-none'), false);
+      assert.equal(f.gallery.hasClass('effect-reduced-fade'), false);
+      const state = photoSnapshot(f), events = f.events.slice(), calls = {...f.spy.calls};
+      invokeLate(late); staleTimers.forEach(callback => callback());
+      f.setReducedMotion(false); registration.listener({type: 'change', matches: false});
+      f.setReducedMotion(true); registration.listener({type: 'change', matches: true});
+      for (const mode of ['full', 'none', 'auto', 'invalid']) f.api.setMotionMode(mode);
+      f.resize(640, 960); f.update(f.source);
+      assert.deepEqual(photoSnapshot(f), state);
+      assert.deepEqual(f.events, events);
+      assert.deepEqual(f.spy.calls, calls);
+      assert.equal(f.api.frame(), false);
+      assert.equal(f.api.stats().loading, false);
+      assert.equal(f.api.stats().animating, false);
+      assert.equal(f.inFlight.size, 0);
+      assertTimers(f, []);
+      assertPhotos(f);
+    });
+  }
+}
+
+test('matchMedia without listener APIs still supports static reduced fade and safe cleanup', t => {
+  const f = fixture(t, 20, {reducedMotion: true, mediaAPI: 'none'});
+  f.ready();
+  assertMotion(f, 'auto', 'fade');
+  assert.equal(f.motionListeners.size, 0);
+  assert.equal(f.motionListenerCalls.length, 0);
+  f.tick(); f.ready();
+  assert.equal(f.api.stats().animating, true);
+  assert.ok(f.element.querySelector('.effect-incoming'));
+  assert.equal(f.spy.calls.transition, 0);
+  assertTimers(f, [FINISH_TIMEOUT]);
+  f.finish();
+  assertPhotos(f);
+  f.api.destroy(); f.api.destroy();
+  assert.equal(f.motionListenerCalls.length, 0);
+  assertTimers(f, []);
+});
+
+for (const effect of EFFECTS.filter(value => !SELECTABLE_MOTION.includes(value))) {
+  test(`${effect}: motion options and setter remain unsupported and preserve the immediate reduced contract`, t => {
+    const f = fixture(t, 20, {effect, reducedMotion: true, motionMode: 'full'});
+    f.ready();
+    assert.equal(f.api.stats().motionMode, 'auto');
+    assert.equal(f.api.stats().effectiveMotion, 'none');
+    assert.equal(f.gallery.hasClass('effect-motion-full'), false);
+    assert.equal(f.gallery.hasClass('effect-motion-none'), true);
+    const state = photoSnapshot(f), timers = [...f.timers.entries()], events = f.events.slice();
+    for (const mode of ['none', 'full', 'invalid']) f.api.setMotionMode(mode);
+    assert.equal(f.api.stats().motionMode, 'auto');
+    assert.deepEqual(photoSnapshot(f), state);
+    assert.deepEqual([...f.timers.entries()], timers);
+    assert.deepEqual(f.events, events);
+    f.tick(); f.ready();
+    assertPhotos(f);
+    assert.equal(f.api.stats().animating, false);
+    assert.equal(f.spy.calls.transition, 0);
+    assert.equal(occurrences(f, 'st-animate'), 0);
+    assert.equal(occurrences(f, 'st-animate-after'), 1);
+    assertTimers(f, [INTERVAL]);
   });
 }
 

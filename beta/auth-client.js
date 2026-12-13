@@ -33,6 +33,13 @@
     catch (_) { return 'mosaic'; }
   }
 
+  var MOTION_KEY = 'origami-gallery-motion';
+  function galleryMotion(value) { return ['auto', 'full', 'none'].indexOf(value) >= 0 ? value : 'auto'; }
+  function rememberedMotion(win) {
+    try { return galleryMotion(win.localStorage.getItem(MOTION_KEY)); }
+    catch (_) { return 'auto'; }
+  }
+
   function createFlow(options) {
     var client = options.client, generation = 0, timer = null, stopped = false;
     var schedule = options.schedule || setTimeout, cancel = options.cancel || clearTimeout;
@@ -106,7 +113,14 @@
     var libraryStorageKey = 'origami-beta-oauth-library';
     var mounted = false;
     var styleSelect = doc.getElementById('gallery-style'), style = rememberedStyle(win);
+    var motionSelect = doc.getElementById('gallery-motion'), motionLabel = doc.getElementById('gallery-motion-label');
+    var motionMode = rememberedMotion(win);
     var photoViewer = null;
+    function updateMotionControl() {
+      var applicable = ['origami', 'tiles', 'vintage', 'panels', 'classic', 'mobile', 'wall'].indexOf(style) >= 0;
+      if (motionSelect) {motionSelect.value = motionMode; motionSelect.hidden = !applicable; motionSelect.disabled = !mounted || !applicable;}
+      if (motionLabel) motionLabel.hidden = !applicable;
+    }
     function unmountGallery() {
       if (photoViewer) { photoViewer.destroy(); photoViewer = null; }
       if (!mounted) return;
@@ -129,6 +143,7 @@
       controls.hidden = true;
       panel.hidden = false;
       if (styleSelect) styleSelect.disabled = true;
+      if (motionSelect) motionSelect.disabled = true;
     }
     function mountGallery() {
       if (mounted) return;
@@ -138,13 +153,13 @@
       if (style === 'origami') {
         if (!win.OrigamiGallery) throw new Error('Origami renderer unavailable');
         config.createPlayback = function (target, images) {
-          return win.OrigamiGallery.attach({window: win, gallery: target, images: images});
+          return win.OrigamiGallery.attach({window: win, gallery: target, images: images, motionMode: motionMode});
         };
       } else if (style !== 'mosaic') {
         if (!win.OrigamiEffects) throw new Error('Photo effect renderer unavailable');
         var effect = style;
         config.createPlayback = function (target, images) {
-          return win.OrigamiEffects.attach({window: win, gallery: target, images: images, effect: effect});
+          return win.OrigamiEffects.attach({window: win, gallery: target, images: images, effect: effect, motionMode: motionMode});
         };
       } else win.ShiftingTilesPlayer.attach(gallery);
       // Set before starting the source so a partial mount is still disposable.
@@ -152,6 +167,7 @@
       win.ShiftingTilesPhotos.mount(gallery, [], config);
       galleryElement.setAttribute('data-gallery-style', style);
       if (styleSelect) { styleSelect.value = style; styleSelect.disabled = false; }
+      updateMotionControl();
       if (win.OrigamiPhotoViewer && typeof win.OrigamiPhotoViewer.attach === 'function') {
         photoViewer = win.OrigamiPhotoViewer.attach({window: win, gallery: galleryElement,
           onUnauthorized: function () { lockGallery(); flow.sync(); }});
@@ -238,6 +254,14 @@
       }
       // Do not let Shifting Tiles' legacy Space shortcut intercept selectors.
       controls.addEventListener('keydown', function (event) { event.stopPropagation(); });
+      updateMotionControl();
+      if (motionSelect) motionSelect.addEventListener('change', function () {
+        motionMode = galleryMotion(motionSelect.value);
+        try { win.localStorage.setItem(MOTION_KEY, motionMode); } catch (_) { /* Per-session choice still works. */ }
+        if (!mounted) return;
+        var player = win.jQuery(galleryElement).data('shiftingtiles-playback');
+        if (player && player.setMotionMode) player.setMotionMode(motionMode);
+      });
       if (styleSelect) {
         styleSelect.value = style;
         styleSelect.addEventListener('change', function () {
@@ -278,5 +302,5 @@
     }
   }
   return {createFlow: createFlow, boot: boot, selectedLibrary: selectedLibrary, libraryUrl: libraryUrl,
-    galleryStyle: galleryStyle, rememberedStyle: rememberedStyle};
+    galleryStyle: galleryStyle, rememberedStyle: rememberedStyle, galleryMotion: galleryMotion, rememberedMotion: rememberedMotion};
 }));

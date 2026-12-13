@@ -161,11 +161,11 @@
 /* The shared root also pauses every animated branch and pseudo-element.
    This local fallback keeps standalone use still and immediately readable. */
 @media (prefers-reduced-motion: reduce) {
-  .photo-effects.photo-effects--mobile .mobile-rig,
-  .photo-effects.photo-effects--mobile .mobile-arm,
-  .photo-effects.photo-effects--mobile .mobile-hanger,
-  .photo-effects.photo-effects--mobile .effect-card.mobile-card,
-  .photo-effects.photo-effects--mobile .effect-photo.mobile-photo {
+  .photo-effects.photo-effects--mobile:not(.effect-motion-full) .mobile-rig,
+  .photo-effects.photo-effects--mobile:not(.effect-motion-full) .mobile-arm,
+  .photo-effects.photo-effects--mobile:not(.effect-motion-full) .mobile-hanger,
+  .photo-effects.photo-effects--mobile:not(.effect-motion-full) .effect-card.mobile-card,
+  .photo-effects.photo-effects--mobile:not(.effect-motion-full) .effect-photo.mobile-photo {
     animation: none !important;
     transition: none !important;
     transform: none;
