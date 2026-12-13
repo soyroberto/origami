@@ -818,3 +818,21 @@ test('signing out disables motion and later selector events cannot resurrect des
   assertMotionControl(f, true, 'none', false);
   assert.equal(f.win.document.getElementById('private-gallery').children.length, 0);
 });
+
+test('motion and style remain native selects with an explicit legible WebKit surface', t => {
+  const css = fs.readFileSync(path.join(root, 'beta/auth.css'), 'utf8');
+  const dom = new JSDOM('<!doctype html><style></style>');
+  t.after(() => dom.window.close());
+  const style = dom.window.document.querySelector('style'); style.textContent = css;
+  const rules = Array.from(style.sheet.cssRules);
+  const surface = rules.find(rule => rule.selectorText === '.gallery-controls select' && rule.style.getPropertyValue('appearance'));
+  assert.ok(surface);
+  assert.equal(surface.style.getPropertyValue('appearance'), 'none');
+  assert.equal(surface.style.getPropertyValue('-webkit-appearance'), 'none');
+  assert.equal(surface.style.getPropertyValue('color-scheme'), 'dark');
+  assert.match(surface.style.getPropertyValue('background-image'), /linear-gradient/);
+  assert.match(css, /min-height:\s*44px/);
+  const f = libraryDom(t, '/', {signedOut: true});
+  assert.equal(f.win.document.getElementById('gallery-motion').tagName, 'SELECT');
+  assert.equal(f.win.document.getElementById('gallery-style').tagName, 'SELECT');
+});
