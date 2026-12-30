@@ -338,6 +338,9 @@ function createServer(options = {}) {
   let activePhotoRequests = 0;
   const sessions = new Map();
   const browsers = new Map();
+  function browserCookie(id) {
+    return BROWSER_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600' + (cloud ? '; Secure' : '');
+  }
   function initializeBrowser(req, res) {
     let id = cookieId(req, BROWSER_COOKIE);
     if (!id || !browsers.has(id)) {
@@ -345,7 +348,7 @@ function createServer(options = {}) {
       id = crypto.randomBytes(32).toString('base64url');
       browsers.set(id, { epoch: 0 });
     }
-    res.setHeader('Set-Cookie', BROWSER_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600' + (cloud ? '; Secure' : ''));
+    res.setHeader('Set-Cookie', browserCookie(id));
   }
   let server;
   function currentPort() { return port || server.address()?.port; }
@@ -474,6 +477,9 @@ function createServer(options = {}) {
         const epoch = browser.epoch;
         const validated = await verify(token);
         if (!validated) return json(res, 401, { authenticated: false });
+        // Finish asynchronous catalogue work before issuing either cookie.
+        // Logout or browser eviction during that work must still cancel login.
+        const result = await sessionJson(validated);
         if (res.destroyed || browsers.get(browserId) !== browser || browser.epoch !== epoch) {
           return json(res, 409, { authenticated: false, error: 'session_cancelled' });
         }
@@ -486,8 +492,11 @@ function createServer(options = {}) {
         const id = crypto.randomBytes(32).toString('base64url');
         const session = { ...validated, token, pending: null, browserId };
         sessions.set(id, session);
-        res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + maxAge + (cloud ? '; Secure' : ''));
-        return json(res, 200, await sessionJson(session));
+        res.setHeader('Set-Cookie', [
+          SESSION_COOKIE + '=' + id + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + maxAge + (cloud ? '; Secure' : ''),
+          browserCookie(browserId)
+        ]);
+        return json(res, 200, result);
       }
       if (pathname === '/api/session') {
         const session = await sessionFor(req);

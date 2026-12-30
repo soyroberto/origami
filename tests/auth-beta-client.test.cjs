@@ -8,7 +8,7 @@ const {JSDOM} = require('jsdom');
 const root = path.resolve(__dirname, '..');
 
 function fixture(overrides = {}) {
-  const events = [], calls = [], oauth = [], timers = new Map();
+  const events = [], calls = [], oauth = [], timers = new Map(), delays = new Map();
   let session = {access_token: 'test-token-not-production'}, sequence = 0;
   const client = {auth: {
     getSession: async () => ({data: {session}, error: null}),
@@ -19,9 +19,9 @@ function fixture(overrides = {}) {
     request: async (url, init) => { calls.push({url, init}); return url === '/api/logout' ? {ok: true} : {
       authenticated: true, authorized: false, user: {id: 'owner-uuid', email: 'owner@example.test'}
     }; },
-    onState: value => events.push(value), schedule: fn => {timers.set(++sequence, fn); return sequence;},
-    cancel: id => timers.delete(id), ...overrides});
-  return {flow, client, events, calls, oauth, timers, setSession: value => {session = value;}};
+    onState: value => events.push(value), schedule: (fn, ms) => {timers.set(++sequence, fn); delays.set(sequence, ms); return sequence;},
+    cancel: id => {timers.delete(id); delays.delete(id);}, ...overrides});
+  return {flow, client, events, calls, oauth, timers, delays, setSession: value => {session = value;}};
 }
 
 test('verified but unapproved server session stays pending', async () => {
@@ -47,7 +47,8 @@ test('missing session clears server cookie and never starts gallery', async () =
 });
 test('server errors lock access even with a local SDK token', async () => {
   const f = fixture({request: async () => {throw new Error('401');}});
-  await f.flow.sync(); assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.timers.size, 0);
+  await f.flow.sync(); assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.timers.size, 1);
+  assert.equal([...f.delays.values()][0], 2000); f.flow.stop();
 });
 test('malformed authenticated server response fails closed', async () => {
   const f = fixture({request: async () => ({authorized: true, user: {id: 'owner-uuid'}})});
@@ -835,4 +836,471 @@ test('motion and style remain native selects with an explicit legible WebKit sur
   const f = libraryDom(t, '/', {signedOut: true});
   assert.equal(f.win.document.getElementById('gallery-motion').tagName, 'SELECT');
   assert.equal(f.win.document.getElementById('gallery-style').tagName, 'SELECT');
+});
+
+// Deterministic recovery/lifecycle tests: no wall-clock waits and no real SDK/network.
+const flushAuth = () => new Promise(resolve => setImmediate(resolve));
+const grantedSession = () => ({authenticated: true, authorized: true, user: {id: 'unit-owner'},
+  libraries: ['spotify', 'instagram', 'mx2026'], library: 'spotify'});
+const apiFailure = (status, code) => Object.assign(new Error('HTTP request failed'), {status, code});
+function deferredAuth() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {resolve = yes; reject = no;});
+  return {promise, resolve, reject};
+}
+function authClock() {
+  let sequence = 0;
+  const timers = new Map();
+  return {timers, schedule(fn, ms) {timers.set(++sequence, {fn, ms}); return sequence;},
+    cancel(id) {timers.delete(id);}, async fire() {
+      assert.equal(timers.size, 1, 'exactly one pending timer');
+      const [id, timer] = timers.entries().next().value;
+      timers.delete(id); timer.fn(); await flushAuth(); return timer.ms;
+    }};
+}
+async function fireFlowTimer(f) {
+  assert.equal(f.timers.size, 1);
+  const [id, fn] = f.timers.entries().next().value, delay = f.delays.get(id);
+  f.timers.delete(id); f.delays.delete(id); fn(); await flushAuth(); return delay;
+}
+
+test('missing browser cookie and simulated server restart recover once with exactly the same SDK token', async () => {
+  let browser = false, reads = 0;
+  const calls = [];
+  const f = fixture({request: async (url, init) => {
+    calls.push({url, init});
+    if (url === '/api/client-config') {browser = true; return {configured: true};}
+    if (!browser) throw apiFailure(403, 'browser_session_required');
+    return grantedSession();
+  }});
+  const getSession = f.client.auth.getSession;
+  f.client.auth.getSession = () => {reads++; return getSession();};
+  for (let restart = 0; restart < 2; restart++) {
+    browser = false;
+    await f.flow.sync();
+    assert.equal(f.events.at(-1).phase, 'authorized');
+    assert.equal(f.timers.size, 1);
+  }
+  assert.deepEqual(calls.map(call => call.url), Array(2).fill(['/api/session', '/api/client-config', '/api/session']).flat());
+  assert.equal(reads, 2, 'recovery does not ask the SDK for a different token');
+  const tokens = calls.filter(call => call.url === '/api/session').map(call => call.init.headers.Authorization);
+  assert.deepEqual([...new Set(tokens)], ['Bearer test-token-not-production']);
+  assert.equal(f.oauth.length, 0); f.flow.stop();
+});
+
+test('a second browser rejection is not an immediate recovery loop and preserves status/code', async () => {
+  const calls = [];
+  const f = fixture({request: async url => {
+    calls.push(url);
+    if (url === '/api/client-config') return {configured: true};
+    throw apiFailure(403, 'browser_session_required');
+  }});
+  await f.flow.sync();
+  assert.deepEqual(calls, ['/api/session', '/api/client-config', '/api/session']);
+  assert.deepEqual(f.events.at(-1), {phase: 'error', status: 403, code: 'browser_session_required',
+    message: 'No se pudo verificar tu sesión o permiso. Se reintentará sin abrir la galería.'});
+  assert.equal(f.oauth.length, 0);
+  assert.equal(await fireFlowTimer(f), 2000);
+  assert.equal(calls.length, 6);
+  assert.equal([...f.delays.values()][0], 5000); f.flow.stop();
+});
+
+test('session_cancelled is terminal and retry/resume/deferred SDK events cannot undo it', async () => {
+  const calls = [];
+  const f = fixture({request: async url => {calls.push(url); throw apiFailure(409, 'session_cancelled');}});
+  await f.flow.sync();
+  assert.equal(f.events.at(-1).phase, 'signed-out'); assert.deepEqual(calls, ['/api/session']);
+  for (const event of ['TOKEN_REFRESHED', 'SIGNED_OUT', 'SIGNED_IN']) f.flow.authChanged(event);
+  await f.flow.sync(); f.flow.suspend(); await f.flow.resume();
+  assert.deepEqual(calls, ['/api/session']); assert.equal(f.timers.size, 0); assert.equal(f.oauth.length, 0);
+  await f.flow.signIn('google'); assert.equal(f.oauth.length, 1); f.flow.stop();
+});
+
+test('network/5xx/recoverable rejection retries use capped backoff, reset on success and never open OAuth', async () => {
+  const errors = [new TypeError('offline'), apiFailure(503, 'temporarily_unavailable'), apiFailure(401, 'invalid_token'),
+    apiFailure(429, 'rate_limited'), apiFailure(408, 'request_timeout'), apiFailure(502, 'upstream_error')];
+  let attempts = 0;
+  const f = fixture({request: async () => {const error = errors[attempts++]; if (error) throw error; return grantedSession();}});
+  await f.flow.sync();
+  for (const delay of [2000, 5000, 10000, 30000, 30000, 30000]) {
+    assert.equal(f.events.at(-1).phase, 'error');
+    assert.equal(await fireFlowTimer(f), delay);
+  }
+  assert.equal(f.events.at(-1).phase, 'authorized'); assert.equal(f.timers.size, 1);
+  assert.equal([...f.delays.values()][0], 30000);
+  errors[attempts] = apiFailure(503, 'temporarily_unavailable');
+  await f.flow.sync(); assert.equal([...f.delays.values()][0], 2000);
+  assert.equal(f.oauth.length, 0); f.flow.stop();
+});
+
+test('permanent HTTP rejection and malformed server responses fail closed without retry loops', async () => {
+  for (const result of [apiFailure(403, 'forbidden'), apiFailure(400, 'invalid_request'), {}]) {
+    const f = fixture({request: async () => {if (result instanceof Error) throw result; return result;}});
+    await f.flow.sync(); assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.timers.size, 0);
+    assert.equal(f.oauth.length, 0); f.flow.stop();
+  }
+});
+
+test('SDK without a session explicitly ends signed-out even if cookie cleanup fails', async () => {
+  const f = fixture({request: async () => {throw new TypeError('offline');}});
+  f.setSession(null); await f.flow.sync();
+  assert.equal(f.events.at(-1).phase, 'signed-out'); assert.equal(f.timers.size, 0);
+  f.flow.authChanged('SIGNED_OUT'); await fireFlowTimer(f);
+  assert.equal(f.events.at(-1).phase, 'signed-out'); assert.equal(f.timers.size, 0); f.flow.stop();
+});
+
+test('simultaneous checks coalesce into one SDK read and one server cookie rotation', async () => {
+  const gate = deferredAuth(); let reads = 0, requests = 0;
+  const f = fixture({request: () => {requests++; return gate.promise;}});
+  const getSession = f.client.auth.getSession;
+  f.client.auth.getSession = () => {reads++; return getSession();};
+  const checks = Array.from({length: 20}, () => f.flow.sync());
+  assert.ok(checks.every(value => value === checks[0]));
+  await flushAuth(); assert.equal(reads, 1); assert.equal(requests, 1);
+  f.flow.authChanged('TOKEN_REFRESHED'); await fireFlowTimer(f);
+  assert.equal(requests, 1);
+  gate.resolve(grantedSession()); await Promise.all(checks);
+  assert.equal(f.events.at(-1).phase, 'authorized'); assert.equal(f.timers.size, 1); f.flow.stop();
+});
+
+for (const stage of ['sdk', 'session', 'config', 'recovered-session']) {
+  test(`logout during ${stage} aborts recovery and stale completions/events cannot restore access`, async () => {
+    const gate = deferredAuth(), calls = []; let sessions = 0, capturedSignal;
+    const f = fixture({request: (url, init) => {
+      calls.push(url);
+      if (url === '/api/logout') return Promise.resolve({ok: true});
+      if (url === '/api/session') sessions++;
+      const held = stage === 'session' && url === '/api/session' || stage === 'config' && url === '/api/client-config' ||
+        stage === 'recovered-session' && url === '/api/session' && sessions === 2;
+      if (held) {capturedSignal = init.signal; return gate.promise;}
+      if (url === '/api/client-config') return Promise.resolve({configured: true});
+      return Promise.reject(apiFailure(403, 'browser_session_required'));
+    }});
+    if (stage === 'sdk') f.client.auth.getSession = () => gate.promise;
+    const check = f.flow.sync(); await flushAuth();
+    f.flow.authChanged('TOKEN_REFRESHED');
+    const deferredEvent = [...f.timers.values()][0];
+    await f.flow.signOut(); const afterLogout = calls.length;
+    assert.equal(f.events.at(-1).phase, 'signed-out');
+    if (capturedSignal) assert.equal(capturedSignal.aborted, true);
+    gate.resolve(stage === 'sdk' ? {data: {session: {access_token: 'stale-token'}}} :
+      stage === 'config' ? {configured: true} : grantedSession());
+    await check; if (deferredEvent) deferredEvent();
+    for (const event of ['TOKEN_REFRESHED', 'SIGNED_OUT', 'SIGNED_IN']) f.flow.authChanged(event);
+    f.setSession({access_token: 'late-sdk-token'});
+    await f.flow.sync(); f.flow.suspend(); await f.flow.resume(); await flushAuth();
+    assert.equal(calls.length, afterLogout); assert.equal(f.timers.size, 0); assert.equal(f.oauth.length, 0);
+    assert.equal(f.events.some(state => state.phase === 'authorized'), false); f.flow.stop();
+  });
+
+  for (const action of ['suspend', 'stop']) {
+    test(`${action} during ${stage} invalidates the held result and cancels timers`, async () => {
+      const gate = deferredAuth(); let sessions = 0;
+      const f = fixture({request: (url) => {
+        if (url === '/api/session') sessions++;
+        if (stage === 'session' && url === '/api/session' || stage === 'config' && url === '/api/client-config' ||
+            stage === 'recovered-session' && url === '/api/session' && sessions === 2) return gate.promise;
+        if (url === '/api/client-config') return Promise.resolve({configured: true});
+        return Promise.reject(apiFailure(403, 'browser_session_required'));
+      }});
+      if (stage === 'sdk') f.client.auth.getSession = () => gate.promise;
+      const check = f.flow.sync(); await flushAuth(); f.flow[action]();
+      const eventCount = f.events.length;
+      gate.resolve(stage === 'sdk' ? {data: {session: {access_token: 'stale-token'}}} :
+        stage === 'config' ? {configured: true} : grantedSession());
+      await check;
+      assert.equal(f.events.length, eventCount); assert.equal(f.timers.size, 0);
+      assert.equal(f.events.some(state => state.phase === 'authorized'), false); f.flow.stop();
+    });
+  }
+
+  test(`deadline bounds the ${stage} stage and schedules a non-OAuth recovery`, async () => {
+    const clock = authClock(), gate = deferredAuth(); let sessions = 0, signal;
+    const f = fixture({deadlineSchedule: clock.schedule, deadlineCancel: clock.cancel, timeoutMs: 123,
+      request: (url, init) => {
+        if (url === '/api/session') sessions++;
+        if (stage === 'session' && url === '/api/session' || stage === 'config' && url === '/api/client-config' ||
+            stage === 'recovered-session' && url === '/api/session' && sessions === 2) {signal = init.signal; return gate.promise;}
+        if (url === '/api/client-config') return Promise.resolve({configured: true});
+        return Promise.reject(apiFailure(403, 'browser_session_required'));
+      }});
+    if (stage === 'sdk') f.client.auth.getSession = () => gate.promise;
+    const check = f.flow.sync(); await flushAuth();
+    assert.equal(await clock.fire(), 123); await check;
+    assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.events.at(-1).code, 'request_timeout');
+    if (signal) assert.equal(signal.aborted, true);
+    assert.equal(clock.timers.size, 0); assert.equal(f.timers.size, 1); assert.equal(f.oauth.length, 0);
+    f.flow.stop();
+  });
+}
+
+test('logout cancels a retry already queued by the timer and remains blocked after a failed logout', async () => {
+  const f = fixture({request: async () => {throw apiFailure(503, 'temporarily_unavailable');}});
+  await f.flow.sync(); const queuedRetry = [...f.timers.values()][0];
+  await f.flow.signOut(); const states = f.events.length;
+  queuedRetry(); f.flow.authChanged('TOKEN_REFRESHED'); f.flow.authChanged('SIGNED_OUT');
+  await f.flow.sync(); await f.flow.resume();
+  assert.equal(f.events.length, states); assert.equal(f.events.at(-1).phase, 'error');
+  assert.equal(f.timers.size, 0); assert.equal(f.oauth.length, 0); f.flow.stop();
+});
+
+test('suspending during logout does not abort its cleanup or allow resume to reactivate access', async () => {
+  const gate = deferredAuth(); let logoutSignal;
+  const f = fixture({request: (_url, init) => {logoutSignal = init.signal; return gate.promise;}});
+  const out = f.flow.signOut(); await flushAuth();
+  f.flow.suspend(); await f.flow.resume();
+  assert.equal(logoutSignal.aborted, false);
+  gate.resolve({ok: true}); await out;
+  assert.equal(f.events.at(-1).phase, 'signed-out'); assert.equal(f.timers.size, 0); f.flow.stop();
+});
+
+test('logout and OAuth SDK operations have finite deadlines; late OAuth errors cannot undo logout', async () => {
+  const clock = authClock(), gate = deferredAuth();
+  const f = fixture({deadlineSchedule: clock.schedule, deadlineCancel: clock.cancel, timeoutMs: 321});
+  f.client.auth.signInWithOAuth = () => gate.promise;
+  const login = f.flow.signIn('google'); await flushAuth();
+  await f.flow.signOut(); gate.resolve({error: new Error('late provider failure')}); await login;
+  assert.equal(f.events.at(-1).phase, 'signed-out'); assert.equal(clock.timers.size, 0);
+  f.client.auth.signOut = () => new Promise(() => {});
+  const out = f.flow.signOut(); await flushAuth(); assert.equal(await clock.fire(), 321); await out;
+  assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.events.at(-1).code, 'request_timeout'); f.flow.stop();
+});
+
+test('HTTP adapter retains only sanitized status/code, never response messages or tokens', async () => {
+  const {createRequest} = require('../beta/auth-client.js');
+  const secret = 'Bearer secret.jwt.token';
+  const request = createRequest({fetch: async () => ({ok: false, status: 403, json: async () => ({
+    error: 'browser_session_required', message: secret, access_token: secret
+  })})});
+  await assert.rejects(request('/api/session'), error => {
+    assert.equal(error.status, 403); assert.equal(error.code, 'browser_session_required');
+    assert.equal((String(error) + JSON.stringify(error)).includes(secret), false); return true;
+  });
+  const invalidBody = createRequest({fetch: async () => ({ok: false, status: 503, json: async () => {throw new SyntaxError(secret);}})});
+  await assert.rejects(invalidBody('/api/session'), error => error.status === 503 && !String(error).includes(secret));
+});
+
+for (const stage of ['fetch', 'json']) {
+  test(`HTTP adapter bounds hanging ${stage} and propagates cancellation`, async () => {
+    const {createRequest} = require('../beta/auth-client.js'), clock = authClock(); let signal;
+    const request = createRequest({fetch: async (_url, init) => {
+      signal = init.signal;
+      if (stage === 'fetch') return new Promise(() => {});
+      return {ok: true, json: () => new Promise(() => {})};
+    }}, {schedule: clock.schedule, cancel: clock.cancel, timeoutMs: 456});
+    const pending = request('/api/session');
+    const assertion = assert.rejects(pending, error => error.code === 'request_timeout');
+    await flushAuth(); assert.equal(await clock.fire(), 456); await assertion;
+    assert.equal(signal.aborted, true); assert.equal(clock.timers.size, 0);
+    const controller = new AbortController();
+    const cancelled = request('/api/client-config', {signal: controller.signal});
+    const rejected = assert.rejects(cancelled, error => error.name === 'AbortError');
+    await flushAuth(); controller.abort(); await rejected;
+    assert.equal(signal.aborted, true); assert.equal(clock.timers.size, 0);
+  });
+}
+
+async function lifecycleAuthDom(t, options = {}) {
+  const f = motionDom(t, '/?library=mx2026', {style: 'tiles', motion: 'none', ...options});
+  await flushAuth(); // Let jsdom's initial pageshow finish before installing spies.
+  const clock = authClock(), activeListeners = new Map(), stats = {subscriptions: 0, unsubscriptions: 0, reads: 0};
+  f.win.setTimeout = clock.schedule; f.win.clearTimeout = clock.cancel;
+  let visible = 'visible', callback;
+  Object.defineProperty(f.win.document, 'visibilityState', {configurable: true, get: () => visible});
+  for (const [target, prefix, names] of [[f.win, 'window', ['pagehide', 'pageshow', 'online']],
+    [f.win.document, 'document', ['visibilitychange']]]) {
+    const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
+    target.addEventListener = (name, listener, opts) => {
+      if (names.includes(name)) {
+        const key = prefix + ':' + name;
+        if (!activeListeners.has(key)) activeListeners.set(key, new Set());
+        activeListeners.get(key).add(listener);
+      }
+      return add(name, listener, opts);
+    };
+    target.removeEventListener = (name, listener, opts) => {
+      activeListeners.get(prefix + ':' + name)?.delete(listener); return remove(name, listener, opts);
+    };
+  }
+  const create = f.win.supabase.createClient;
+  f.win.supabase.createClient = (...args) => {
+    const client = create(...args), getSession = client.auth.getSession;
+    client.auth.getSession = (...values) => {stats.reads++; return getSession(...values);};
+    client.auth.onAuthStateChange = value => {
+      callback = value; stats.subscriptions++;
+      return {data: {subscription: {unsubscribe() {stats.unsubscriptions++;}}}};
+    };
+    return client;
+  };
+  return {...f, clock, stats, activeListeners,
+    authEvent(event) {return callback(event);},
+    visibility(value) {visible = value; f.win.document.dispatchEvent(new f.win.Event('visibilitychange'));},
+    page(name, persisted = true) {f.win.dispatchEvent(new f.win.PageTransitionEvent(name, {persisted}));},
+    online() {f.win.dispatchEvent(new f.win.Event('online'));}};
+}
+
+test('BFCache and visibility restore revalidate once, preserve library/style/motion and never duplicate listeners or timers', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t);
+  const booting = boot(f.win); assert.equal(boot(f.win), booting); await booting;
+  const gallery = f.win.document.getElementById('private-gallery');
+  assert.deepEqual(f.mounts, ['mx2026']); assert.equal(f.stats.subscriptions, 1);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const reads = f.stats.reads, mounts = f.lifecycle.mount;
+    f.page('pagehide'); f.visibility('hidden');
+    assert.equal(gallery.hidden, true); assert.equal(f.clock.timers.size, 0);
+    f.online(); f.authEvent('TOKEN_REFRESHED'); await flushAuth();
+    assert.equal(f.stats.reads, reads, 'hidden pages cannot start permission checks');
+    f.page('pageshow'); assert.equal(f.stats.reads, reads);
+    f.visibility('visible'); f.online(); f.page('pageshow');
+    assert.equal(gallery.hidden, true, 'restoring a page is not permission');
+    await f.win.OrigamiAuthBeta.flow.sync();
+    assert.equal(f.stats.reads, reads + 1); assert.equal(f.lifecycle.mount, mounts + 1);
+    assert.equal(gallery.hidden, false); assert.equal(f.clock.timers.size, 1);
+    assert.equal(f.stats.subscriptions, 1); assert.equal(f.stats.unsubscriptions, 0);
+    assert.equal(f.win.document.getElementById('gallery-library').value, 'mx2026');
+    assert.equal(f.win.document.getElementById('gallery-style').value, 'tiles'); assertMotionControl(f, true, 'none');
+    assert.equal(f.attachConfigs.at(-1).motionMode, 'none'); assert.equal(f.win.location.search, '?library=mx2026');
+    assert.ok([...f.activeListeners.values()].every(listeners => listeners.size === 1));
+  }
+  const beforeReads = f.stats.reads;
+  assert.equal(f.authEvent('TOKEN_REFRESHED'), undefined, 'SDK callback is synchronous and never returns a promise');
+  assert.equal(f.stats.reads, beforeReads, 'SDK is not reentered from auth callback');
+  const queued = [...f.clock.timers.values()][0].fn;
+  await f.win.OrigamiAuthBeta.flow.signOut();
+  queued(); f.authEvent('SIGNED_OUT'); f.authEvent('TOKEN_REFRESHED');
+  f.page('pagehide'); f.page('pageshow'); f.visibility('visible'); f.online();
+  await f.win.OrigamiAuthBeta.flow.sync();
+  assert.equal(f.stats.reads, beforeReads); assert.equal(gallery.hidden, true); assert.equal(f.clock.timers.size, 0);
+  assert.equal(f.oauth.length, 0);
+  f.page('pagehide', false);
+  assert.equal(f.stats.unsubscriptions, 1);
+  assert.ok([...f.activeListeners.values()].every(listeners => listeners.size === 0));
+  f.page('pageshow'); f.online(); await boot(f.win);
+  assert.equal(f.stats.subscriptions, 1); assert.equal(f.stats.reads, beforeReads); assert.equal(f.clock.timers.size, 0);
+});
+
+test('recovery after network error keeps the chosen library and preferences and locks gallery until success', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t);
+  const fetch = f.win.fetch; let fail = true, cookie = false, configReads = 0, token;
+  f.win.fetch = async (url, init) => {
+    if (url === '/api/client-config') {configReads++; cookie = true; return fetch(url, init);}
+    if (url === '/api/session') {
+      if (fail) return {ok: false, status: 503, json: async () => ({error: 'temporarily_unavailable'})};
+      if (!cookie) return {ok: false, status: 403, json: async () => ({code: 'browser_session_required'})};
+      token = init.headers.Authorization;
+    }
+    return fetch(url, init);
+  };
+  await boot(f.win);
+  const gallery = f.win.document.getElementById('private-gallery');
+  assert.equal(gallery.hidden, true); assert.equal(f.lifecycle.mount, 0);
+  fail = false; cookie = false;
+  assert.equal(await f.clock.fire(), 2000);
+  assert.equal(gallery.hidden, false); assert.deepEqual(f.mounts, ['mx2026']); assert.equal(configReads, 2);
+  assert.equal(token, 'Bearer library-unit-test-not-production'); assert.equal(f.oauth.length, 0);
+  assert.equal(f.win.document.getElementById('gallery-style').value, 'tiles'); assertMotionControl(f, true, 'none');
+});
+
+test('transient startup config errors back off, pause on pagehide and recover without a reload or duplicate setup', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t);
+  const fetch = f.win.fetch; let attempts = 0;
+  f.win.fetch = async (url, init) => {
+    if (url === '/api/client-config' && ++attempts <= 6) {
+      if (attempts === 1) throw new TypeError('offline');
+      return {ok: false, status: 503, json: async () => ({code: 'temporarily_unavailable'})};
+    }
+    return fetch(url, init);
+  };
+  await boot(f.win);
+  assert.equal(f.stats.subscriptions, 0); assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+  assert.equal([...f.clock.timers.values()][0].ms, 2000);
+  f.page('pagehide'); assert.equal(f.clock.timers.size, 0);
+  f.page('pageshow'); f.online(); await flushAuth();
+  assert.equal(attempts, 2);
+  for (const delay of [5000, 10000, 30000, 30000, 30000]) assert.equal(await f.clock.fire(), delay);
+  assert.equal(attempts, 7); assert.equal(f.stats.subscriptions, 1);
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, false); assert.deepEqual(f.mounts, ['mx2026']);
+  assert.equal(f.clock.timers.size, 1); assert.equal(f.oauth.length, 0);
+  assert.ok([...f.activeListeners.values()].every(listeners => listeners.size === 1));
+});
+
+test('invalid/malformed/permanent config never retries or instantiates the SDK', async t => {
+  const {boot} = require('../beta/auth-client.js');
+  for (const response of [
+    {ok: true, json: async () => ({configured: false})},
+    {ok: true, json: async () => {throw new SyntaxError('invalid JSON');}},
+    {ok: false, status: 403, json: async () => ({code: 'forbidden'})}
+  ]) {
+    const f = await lifecycleAuthDom(t); let requests = 0;
+    f.win.fetch = async () => {requests++; return response;};
+    await boot(f.win); f.page('pageshow'); f.online(); f.visibility('visible'); await flushAuth();
+    assert.equal(requests, 1); assert.equal(f.stats.subscriptions, 0); assert.equal(f.clock.timers.size, 0);
+    assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+    assert.ok([...f.activeListeners.values()].every(listeners => listeners.size === 0));
+  }
+});
+
+test('page disposal during initial config cancels initialization and cannot install later listeners or SDK', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t), gate = deferredAuth(); let signal;
+  f.win.fetch = (_url, init) => {signal = init.signal; return gate.promise;};
+  const starting = boot(f.win); await flushAuth(); f.page('pagehide', false);
+  assert.equal(signal.aborted, true);
+  gate.resolve({ok: true, json: async () => ({configured: true})}); await starting;
+  f.page('pageshow'); f.online(); await flushAuth();
+  assert.equal(f.stats.subscriptions, 0); assert.equal(f.clock.timers.size, 0);
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+});
+
+test('failed logout remains retryable after BFCache restore, without SDK events reopening the gallery', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t);
+  await boot(f.win); const fetch = f.win.fetch; let fail = true;
+  f.win.fetch = (url, init) => url === '/api/logout' && fail ? Promise.reject(new TypeError('offline')) : fetch(url, init);
+  await f.win.OrigamiAuthBeta.flow.signOut();
+  const message = f.win.document.getElementById('auth-status').textContent, reads = f.stats.reads;
+  assert.match(message, /no se pudo confirmar el cierre completo/);
+  f.page('pagehide'); f.visibility('hidden'); f.page('pageshow'); f.visibility('visible'); f.online();
+  f.authEvent('TOKEN_REFRESHED'); f.authEvent('SIGNED_OUT'); await flushAuth();
+  assert.equal(f.win.document.getElementById('auth-status').textContent, message);
+  assert.equal(f.win.document.getElementById('sign-out').hidden, false);
+  assert.equal(f.win.document.getElementById('private-gallery').hidden, true);
+  assert.equal(f.stats.reads, reads); assert.equal(f.clock.timers.size, 0);
+  fail = false; await f.win.OrigamiAuthBeta.flow.signOut();
+  assert.match(f.win.document.getElementById('auth-status').textContent, /Elige Google/);
+});
+
+test('a hanging initial config has a finite deadline and recovers on the scheduled retry', async t => {
+  const {boot} = require('../beta/auth-client.js'), f = await lifecycleAuthDom(t);
+  const fetch = f.win.fetch; let initial = true, signal;
+  f.win.fetch = (url, init) => {
+    if (initial) {initial = false; signal = init.signal; return new Promise(() => {});}
+    return fetch(url, init);
+  };
+  const starting = boot(f.win); await flushAuth();
+  assert.equal(await f.clock.fire(), 12000); await starting;
+  assert.equal(signal.aborted, true); assert.equal(f.stats.subscriptions, 0);
+  assert.equal(await f.clock.fire(), 2000);
+  assert.equal(f.stats.subscriptions, 1); assert.equal(f.win.document.getElementById('private-gallery').hidden, false);
+  assert.equal(f.clock.timers.size, 1); assert.equal(f.oauth.length, 0);
+});
+
+test('a hanging logout HTTP request reaches its deadline without reporting successful logout', async () => {
+  const clock = authClock(); let signal;
+  const f = fixture({deadlineSchedule: clock.schedule, deadlineCancel: clock.cancel, timeoutMs: 789,
+    request: (_url, init) => {signal = init.signal; return new Promise(() => {});}});
+  const out = f.flow.signOut(); await flushAuth();
+  assert.equal(await clock.fire(), 789); await out;
+  assert.equal(signal.aborted, true); assert.equal(f.events.at(-1).phase, 'error');
+  assert.equal(f.events.at(-1).code, 'request_timeout');
+  await f.flow.sync(); await f.flow.resume();
+  assert.equal(f.timers.size, 0); assert.equal(f.oauth.length, 0); f.flow.stop();
+});
+
+test('an OAuth deadline stays locked and does not launch a second OAuth request', async () => {
+  const clock = authClock(); let requests = 0;
+  const f = fixture({deadlineSchedule: clock.schedule, deadlineCancel: clock.cancel, timeoutMs: 987});
+  f.client.auth.signInWithOAuth = () => {requests++; return new Promise(() => {});};
+  const login = f.flow.signIn('google'); await flushAuth();
+  assert.equal(await clock.fire(), 987); await login;
+  assert.equal(f.events.at(-1).phase, 'error'); assert.equal(f.events.at(-1).code, 'request_timeout');
+  assert.equal(requests, 1); assert.equal(f.timers.size, 0); f.flow.stop();
 });

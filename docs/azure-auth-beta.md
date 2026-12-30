@@ -36,7 +36,7 @@ Function conserva ONEDRIVE_* y horarios. Web App conserva:
 
 PORT/SERVER_PORT los suministra Azure. Mantener Node22-lts, npm start, HTTPS Only, Basic publishing deshabilitado, F1 y Always On false durante beta. La app verifica Host/Origin exactos, ignora X-Forwarded-Host para autorización. El código permite únicamente el dominio futuro fx.rober.to además del hostname Azure válido; esto no configura DNS/certificado.
 
-Las sesiones opacas están en memoria, una instancia/un proceso. Un reinicio invalida cookies y requiere recarga/revalidación Supabase. No escalar a múltiples instancias/PM2 sin revisar persistencia de sesiones. F1 tiene arranque en frío, cuotas y no SLA. No activar plan pago sin autorización del coste.
+Las sesiones opacas están en memoria, una instancia/un proceso. Un reinicio invalida esas sesiones del servidor, no necesariamente la sesión persistida de Supabase en el dispositivo. El cliente debe volver a inicializar la cookie auxiliar y revalidar su token con el servidor; nunca confiar en la cookie de una instancia anterior. No escalar a múltiples instancias/PM2 sin revisar persistencia de sesiones. F1 tiene arranque en frío, cuotas y no SLA. No activar plan pago sin autorización del coste. Nota operativa del30diciembre2026: el plan existente ya es B1 Basic; esta corrección de sesiones no cambia el plan.
 
 La identidad de la Web App e57daad6-03da-4f8f-87c6-d3e5ae126043 ya tiene Storage Blob Data Reader únicamente en:
 
@@ -45,6 +45,18 @@ La identidad de la Web App e57daad6-03da-4f8f-87c6-d3e5ae126043 ya tiene Storage
 ```
 
 No ampliar roles. npm run beta conserva localhost:8683 y ocho muestras privadas de desarrollo; no reiniciar el servidor local del usuario.
+
+## Continuidad de sesión en dispositivos de exposición
+
+Google/Microsoft identifican al usuario al iniciar sesión. Después, el SDK oficial de Supabase conserva y renueva la sesión con `persistSession:true` y `autoRefreshToken:true`. El vencimiento de un access token no exige por sí solo repetir OAuth: la sesión renovable puede continuar mientras siga siendo válida y el navegador conserve su almacenamiento. No se amplía el vencimiento del JWT ni se modifica la configuración global de Supabase/Google para esta corrección.
+
+Cada `POST /api/session` válido renueva dos cookies separadas: `origami_beta_session`, limitada al tiempo restante del token verificado, y `origami_beta_browser`, con una hora deslizante. Se conserva el mismo ID de navegador y su epoch de cierre de sesión. Ambas son HttpOnly, SameSite=Strict, Path=/ y Secure en Azure; no contienen el JWT. La renovación exige la misma verificación de identidad y UUID, y no concede fotos a una cuenta pendiente de autorización.
+
+Antes de emitir cookies se termina la lectura asíncrona del catálogo y se vuelve a comprobar el epoch, el navegador y el vencimiento. Un cierre de sesión concurrente devuelve `session_cancelled` sin emitir cookies nuevas. Una cookie auxiliar ausente o desconocida devuelve `browser_session_required`; obtener `/api/client-config` permite preparar una nueva cookie, pero no autentica ni autoriza por sí mismo.
+
+El cliente recupera `browser_session_required` inicializando el navegador y reenviando una sola vez el mismo token por comprobación. Red, timeout y errores transitorios se reintentan con esperas de2/5/10/30segundos y luego30segundos; un éxito reinicia la espera. Las operaciones HTTP/JSON/SDK tienen un límite de12segundos. No se abren fotos mientras falla la verificación. Un `session_cancelled` y el cierre de sesión explícito no permiten recuperación automática ni OAuth silencioso.
+
+`pagehide` con página conservada y visibilidad oculta suspenden el flujo; `pageshow`, visibilidad recuperada y conexión restaurada reconfirman sesión y permiso. La página conserva biblioteca, estilo y movimiento. Salir realmente destruye los listeners y la suscripción. No se garantiza sesión perpetua: revocación, límites globales de Auth o eliminación del almacenamiento pueden requerir identificarse de nuevo. Las pruebas integradas utilizan el SDK real y cookies HTTP locales en Chromium/WebKit Linux con emulación iPad, no un iPad físico ni suspensión real de iPadOS.
 
 ## Versión reproducible y paquetes
 

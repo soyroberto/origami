@@ -566,3 +566,121 @@ for (const effect of ['mobile', 'wall', 'vintage', 'tiles']) {
     });
   }
 }
+
+function namedCookie(response, name) {
+  const entry = (response.headers['set-cookie'] || []).find(value => value.startsWith(name + '='));
+  assert.ok(entry, name + ' must be issued');
+  return entry;
+}
+
+test('successful session renewal slides the same browser cookie without extending JWT expiry', async t => {
+  const f = await fixture(t);
+  f.allow();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  t.after(() => { Date.now = originalNow; });
+  const token = f.register({exp: Math.floor(now / 1000) + 7200});
+  const initial = await f.request('/api/client-config');
+  const browser = cookie(initial);
+  let sessionCookie;
+  for (let step = 0; step < 6; step++) {
+    now += 20 * 60 * 1000;
+    const response = await f.request('/api/session', {method: 'POST', headers: {
+      Origin: 'http://localhost:' + f.port, Authorization: 'Bearer ' + token,
+      Cookie: [browser, sessionCookie].filter(Boolean).join('; ')
+    }});
+    if (step === 5) {
+      assert.equal(response.status, 401, 'expired token is still rejected');
+      assert.equal(response.headers['set-cookie'], undefined);
+      break;
+    }
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['set-cookie'].length, 2);
+    const browserHeader = namedCookie(response, 'origami_beta_browser');
+    assert.equal(browserHeader.split(';')[0], browser, 'renewal keeps the epoch-bound browser identity');
+    assert.match(browserHeader, /HttpOnly; SameSite=Strict; Path=\/; Max-Age=3600$/);
+    const sessionHeader = namedCookie(response, 'origami_beta_session');
+    const maxAge = Number(sessionHeader.match(/Max-Age=(\d+)/)[1]);
+    assert.ok(maxAge > 0 && maxAge <= 7200 - (step + 1) * 1200);
+    sessionCookie = sessionHeader.split(';')[0];
+    assert.equal((await f.request(PREFIX + 'f1.jpeg', {headers: {Cookie: sessionCookie}})).status, 200);
+  }
+});
+
+test('browser-cookie jar stays valid across 24 hours of verified token rotations', async t => {
+  const f = await fixture(t);
+  f.allow();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  t.after(() => { Date.now = originalNow; });
+  const jar = new Map();
+  function receive(response) {
+    for (const value of response.headers['set-cookie'] || []) {
+      const pair = value.split(';')[0];
+      const name = pair.split('=')[0];
+      const seconds = Number(value.match(/Max-Age=(\d+)/)[1]);
+      jar.set(name, {pair, expires: now + seconds * 1000});
+    }
+  }
+  function outgoing() { return [...jar.values()].filter(value => value.expires > now).map(value => value.pair).join('; '); }
+  receive(await f.request('/api/client-config'));
+  const originalBrowser = jar.get('origami_beta_browser').pair;
+  let previousSession;
+  for (let step = 0; step <= 72; step++) {
+    const token = f.register();
+    const response = await f.request('/api/session', {method: 'POST', headers: {
+      Origin: 'http://localhost:' + f.port, Authorization: 'Bearer ' + token, Cookie: outgoing()
+    }});
+    assert.equal(response.status, 200, 'renewal ' + step);
+    receive(response);
+    assert.equal(jar.get('origami_beta_browser').pair, originalBrowser);
+    const session = jar.get('origami_beta_session').pair;
+    assert.notEqual(session, previousSession);
+    if (previousSession) assert.equal((await f.request('/api/session', {headers: {Cookie: previousSession}})).status, 401);
+    assert.equal((await f.request(PREFIX + 'gallery.json', {headers: {Cookie: outgoing()}})).status, 200);
+    previousSession = session;
+    now += 20 * 60 * 1000;
+  }
+});
+
+test('missing browser cookie requires explicit bootstrap but can reuse the same valid Supabase token', async t => {
+  const f = await fixture(t);
+  f.allow();
+  const token = f.register({exp: Math.floor(Date.now() / 1000) + 7200});
+  const first = await f.login(token);
+  advanceClock(t, 3601000);
+  const post = async browser => f.request('/api/session', {method: 'POST', headers: {
+    Origin: 'http://localhost:' + f.port, Authorization: 'Bearer ' + token,
+    Cookie: [cookie(first), browser].filter(Boolean).join('; ')
+  }});
+  const missing = await post();
+  assert.equal(missing.status, 403);
+  assert.equal(missing.data.error, 'browser_session_required');
+  assert.equal(missing.headers['set-cookie'], undefined);
+  const newBrowser = cookie(await f.request('/api/client-config'));
+  const restored = await post(newBrowser);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.authorized, true);
+  assert.equal(namedCookie(restored, 'origami_beta_browser').split(';')[0], newBrowser);
+  assert.equal((await f.request(PREFIX + 'f1.jpeg', {headers: {Cookie: cookie(restored)}})).status, 200);
+});
+
+test('a new process can revalidate the existing provider session but never trusts old opaque cookies', async t => {
+  const old = await fixture(t);
+  const token = old.register();
+  const initial = await old.login(token);
+  const oldBrowser = namedCookie(initial, 'origami_beta_browser').split(';')[0];
+  const fresh = await fixture(t, {verifyToken: async incoming => incoming === token ?
+    {data: {user: {id: USER_ID, app_metadata: {provider: 'google'}}}, error: null} : {error: new Error('invalid')}});
+  fresh.allow();
+  const headers = {Origin: 'http://localhost:' + fresh.port, Authorization: 'Bearer ' + token};
+  assert.equal((await fresh.request('/api/session', {headers: {Cookie: cookie(initial)}})).status, 401);
+  assert.equal((await fresh.request('/api/session', {method: 'POST', headers: {...headers, Cookie: oldBrowser}})).data.error, 'browser_session_required');
+  const browser = cookie(await fresh.request('/api/client-config'));
+  const restored = await fresh.request('/api/session', {method: 'POST', headers: {...headers, Cookie: browser}});
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.authorized, true);
+  assert.equal((await fresh.request(PREFIX + 'f1.jpeg', {headers: {Cookie: cookie(restored)}})).status, 200);
+});

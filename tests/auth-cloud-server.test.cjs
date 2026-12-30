@@ -66,7 +66,7 @@ async function fixture(t, options = {}) {
     const browser = cookie(await request('/api/client-config'));
     return request('/api/session', {method: 'POST', body: '{}', headers: {Origin: ORIGIN, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, Cookie: browser}});
   }
-  return {env, runtime, calls, server, request, login};
+  return {env, runtime, calls, server, request, login, token};
 }
 
 test('cloud runtime requires explicit HTTPS origin, exact account and a validated port', () => {
@@ -340,4 +340,40 @@ test('library removed during photo open prevents first-byte delivery even with c
   }}});
   const headers={Cookie:cookie(await f.login())}; const pending=f.request(IMAGE,{headers}); await ready;
   ids=[]; release(); const result=await pending; assert.equal(result.status,404); assert.notDeepEqual(result.bytes,PHOTO);
+});
+
+
+test('cloud session renewal refreshes both separate HttpOnly Secure cookies', async t => {
+  const f = await fixture(t);
+  const login = await f.login();
+  assert.equal(login.status, 200);
+  assert.equal(login.headers['set-cookie'].length, 2);
+  assert.match(login.headers['set-cookie'][0], /^origami_beta_session=/);
+  assert.match(login.headers['set-cookie'][1], /^origami_beta_browser=/);
+  for (const value of login.headers['set-cookie']) {
+    assert.match(value, /; HttpOnly; SameSite=Strict; Path=\/; Max-Age=\d+; Secure$/);
+    assert.doesNotMatch(value, /Domain=/);
+  }
+});
+
+test('logout during asynchronous catalogue validation prevents either renewal cookie from being issued', async t => {
+  let block = false, release, notify;
+  const started = new Promise(resolve => { notify = resolve; });
+  const f = await fixture(t, {libraryIndexSource: {index: async () => {
+    if (block) { notify(); await new Promise(resolve => { release = resolve; }); }
+    return {version: 1, libraries: ['spotify']};
+  }}});
+  const config = await f.request('/api/client-config');
+  const browser = cookie(config);
+  block = true;
+  const pending = f.request('/api/session', {method: 'POST', headers: {Origin: ORIGIN, Cookie: browser, Authorization: 'Bearer ' + f.token}});
+  await started;
+  const logout = await f.request('/api/logout', {method: 'POST', headers: {Origin: ORIGIN, Cookie: browser}});
+  assert.equal(logout.status, 200);
+  release();
+  const result = await pending;
+  assert.equal(result.status, 409);
+  assert.equal(result.data.error, 'session_cancelled');
+  assert.equal(result.headers['set-cookie'], undefined);
+  assert.equal((await f.request(IMAGE, {headers: {Cookie: browser}})).status, 401);
 });
